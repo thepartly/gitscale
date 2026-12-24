@@ -27,8 +27,32 @@ fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn tests_base() -> PathBuf {
-    workspace_root().join("tests")
+/// Where the fixtures go: under `tests/`, unless this checkout is itself
+/// inside a workspace. A test of what happens outside any workspace would then
+/// find that one, and run its commands on the developer's own checkouts.
+pub fn tests_base() -> PathBuf {
+    let root = workspace_root();
+    let in_workspace = root
+        .ancestors()
+        .skip(1)
+        .any(|dir| dir.join(".gitscale.toml").is_file());
+    if in_workspace {
+        // Canonical: a test compares these paths with ones git reports.
+        let temp = std::env::temp_dir();
+        let temp = temp.canonicalize().unwrap_or(temp);
+        assert!(
+            !temp
+                .ancestors()
+                .any(|dir| dir.join(".gitscale.toml").is_file()),
+            "{} is inside a workspace too: set TMPDIR to a directory outside any",
+            temp.display()
+        );
+        // The machine's temporary directory may be shared.
+        let user = std::env::var("USER").unwrap_or_default();
+        temp.join(format!("gitscale-tests-{user}"))
+    } else {
+        root.join("tests")
+    }
 }
 
 /// A self-contained test environment with its own playground, remote repos,
