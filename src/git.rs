@@ -163,13 +163,31 @@ pub(crate) fn run_git_input(
 /// Pick the most relevant line from git/ssh stderr output. Advisory notices
 /// (e.g. openssh's post-quantum key exchange warning) print early, ahead of
 /// the actual failure, so a plain "first line" pick reports the wrong thing.
-fn git_error_line(stderr: &str) -> &str {
+///
+/// "The remote end hung up" is what git says when whatever it talks to over a
+/// pipe dies: an ssh session, or a filter process such as `git-lfs`. The
+/// cause is the line that process printed just before, so it is kept too.
+fn git_error_line(stderr: &str) -> String {
     let trimmed = stderr.trim();
-    trimmed
-        .lines()
-        .find(|l| l.contains("fatal:") || l.contains("error:"))
-        .or_else(|| trimmed.lines().last())
-        .unwrap_or("unknown error")
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let Some(at) = lines
+        .iter()
+        .position(|l| l.contains("fatal:") || l.contains("error:"))
+    else {
+        return lines.last().unwrap_or(&"unknown error").to_string();
+    };
+    let line = lines[at];
+    if line.contains("the remote end hung up") {
+        let cause = lines[..at]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty() && !l.starts_with("**"));
+        if let Some(cause) = cause {
+            return format!("{}\n{}", cause, line);
+        }
+    }
+    line.to_string()
 }
 
 /// The message to report for a failed git call. Two failures need more than
@@ -1293,6 +1311,28 @@ mod tests {
     #[test]
     fn falls_back_to_unknown_error_when_empty() {
         assert_eq!(git_error_line(""), "unknown error");
+    }
+
+    /// A filter process that cannot start makes git report a hang-up; the
+    /// line naming the missing command is the one that says why.
+    #[test]
+    fn keeps_the_cause_of_a_hang_up() {
+        let stderr = "git-lfs filter-process: 1: git-lfs: not found\n\
+                      fatal: the remote end hung up unexpectedly";
+        assert_eq!(
+            git_error_line(stderr),
+            "git-lfs filter-process: 1: git-lfs: not found\n\
+             fatal: the remote end hung up unexpectedly"
+        );
+        let alone = "fatal: the remote end hung up unexpectedly";
+        assert_eq!(git_error_line(alone), alone);
+        let advisory =
+            "** WARNING: connection is not using a post-quantum key exchange algorithm.\n\
+                        fatal: the remote end hung up unexpectedly";
+        assert_eq!(
+            git_error_line(advisory),
+            "fatal: the remote end hung up unexpectedly"
+        );
     }
 
     #[test]

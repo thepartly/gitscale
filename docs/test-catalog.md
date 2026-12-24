@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-702 integration tests (309 normal, 226 edge, 145 error, 22 perf), 41 of them ignored; 172 unit tests.
+702 integration tests (309 normal, 226 edge, 145 error, 22 perf), 41 of them ignored; 173 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -994,6 +994,7 @@ In `#[cfg(test)]` modules beside the code, by source file.
 - `falls_back_to_last_line_when_no_fatal_marker`
 - `git_versions_compare_by_major_and_minor`
 - `falls_back_to_unknown_error_when_empty`
+- `keeps_the_cause_of_a_hang_up` — A filter process that cannot start makes git report a hang-up; the line naming the missing command is the one that says why.
 - `explains_a_403_from_the_ci_server`
 - `leaves_unrelated_failures_unannotated`
 
