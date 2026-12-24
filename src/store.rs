@@ -493,7 +493,8 @@ pub fn add_worktree(store: &Path, dest: &Path, commit: &str) -> Result<()> {
         store,
         &["worktree", "add", "--quiet", "--detach", &dest_str, commit],
         true,
-    )?;
+    )
+    .with_context(|| format!("cannot check out {} at {}", dest.display(), commit))?;
     Ok(())
 }
 
