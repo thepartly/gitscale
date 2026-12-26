@@ -264,7 +264,9 @@ makes the worktree again, each joined checkout back on its branch.
 
 `git switch` on the root does the same as `git topic switch` once the
 [git hook](hooks.md#git-hooks) places the checkouts; without the hook, run
-`git scale sync` after it.
+`git scale sync` after it — or, when it has
+[roots of their own](recursive-dependencies.md#a-root-of-its-own), which a sync
+leaves on their branches, use `git topic switch`.
 
 ### Which branches are not topics
 
@@ -293,6 +295,10 @@ the first of:
    writable. This is how a colleague's `feat/price-cache` in E is used, and it
    is what CI does.
 3. **Neither**: detached at its pin, read-only.
+
+[A root of its own](recursive-dependencies.md#a-root-of-its-own) that somebody
+put on another branch stays there until the root moves, or `git topic join`
+names it.
 
 A checkout with uncommitted changes is never moved: the entry fails, the rest
 carry on, and the command exits non-zero. Leaving a topic works the same way, so a

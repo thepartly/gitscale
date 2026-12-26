@@ -152,6 +152,7 @@ impl Ctx<'_> {
                 network,
                 force: false,
                 leave: None,
+                move_own_roots: true,
                 heading: "",
                 named: &[],
             },
@@ -668,6 +669,19 @@ fn join_or_leave(
         if !crate::git::is_checkout(&dest) || !crate::commands::sync::in_use(&dest) {
             continue;
         }
+        if crate::git::mid_operation(&dest)
+            && crate::config::is_own_root(&dest)
+            && dest.join(CONFIG_FILENAME).is_file()
+        {
+            writeln!(
+                err,
+                "warning: the dependencies of {} are left as they are, in the middle of a rebase, \
+                 a merge or a bisect; once it is done, run git scale sync in {}",
+                dir,
+                here.show(&dest)
+            )?;
+            continue;
+        }
         if let Err(e) = crate::commands::sync::place_own_root(
             &dest,
             &dir,
@@ -841,12 +855,22 @@ fn join_one(
         .branch
         .clone()
         .ok_or_else(|| anyhow::anyhow!("{} cannot be on topic {}", name, topic))?;
+    let dest = config_root.join(name);
+    if crate::git::is_checkout(&dest) && crate::git::mid_operation(&dest) {
+        bail!(
+            "{} is in the middle of a rebase, a merge or a bisect; finish or abort it first",
+            name
+        );
+    }
     if let Some(on) = &slot.topic {
         if on.developed {
-            return Ok(format!("{} is already on {}", name, branch));
+            if crate::git::current_branch(&dest).as_deref() == Some(branch.as_str()) {
+                return Ok(format!("{} is already on {}", name, branch));
+            }
+            // Somebody switched it away: back to the branch it has.
+            return placer.place(slot);
         }
     }
-    let dest = config_root.join(name);
     let entry = slot.entry();
     // Joining an artefact means its source: the image goes, a worktree of
     // the same commit comes.
@@ -913,6 +937,12 @@ fn leave_one(
         bail!("{} is not on the topic", name);
     };
     let dest = config_root.join(name);
+    if crate::git::is_checkout(&dest) && crate::git::mid_operation(&dest) {
+        bail!(
+            "{} is in the middle of a rebase, a merge or a bisect; finish or abort it first",
+            name
+        );
+    }
     if remote_has_branch(&slot.url, &on.branch) {
         bail!(
             "{} exists on {}: placement follows it as long as it does. Delete it there first, \

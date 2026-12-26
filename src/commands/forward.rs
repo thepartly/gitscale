@@ -175,6 +175,7 @@ pub fn run(
 
     let paging = pager.is_some();
     let before: Vec<Head> = order.iter().map(|r| Head::of(&r.dir)).collect();
+    let root_was_midway = crate::git::mid_operation(&root);
     // Git writes into the pager straight, through its own copy of the pipe.
     let pager_fd = match &pager {
         Some(p) => {
@@ -256,6 +257,14 @@ pub fn run(
         .iter()
         .zip(&before)
         .any(|(repo, head)| Head::of(&repo.dir) != *head);
+    // A rebase or a bisect detaches the root on the way and ends where it
+    // began.
+    let root_moved = !root_was_midway
+        && !crate::git::mid_operation(&root)
+        && order
+            .iter()
+            .zip(&before)
+            .any(|(repo, head)| repo.dir == root && Head::of(&repo.dir).1 != head.1);
     let after = match command.as_str() {
         "pull" => Some(Network::Online),
         "fetch" => None,
@@ -301,6 +310,7 @@ pub fn run(
                     network,
                     force: opts.force_sync,
                     leave: None,
+                    move_own_roots: root_moved,
                     heading: "",
                     named: &[],
                 },

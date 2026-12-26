@@ -346,6 +346,14 @@ different versions:
   its config runs in it, each time. When they cannot be placed, the root's own
   `post_sync` still runs, and the command exits non-zero — unless `repos/app` is
   detached: then it is a warning.
+- **Its branch is yours.** `git scale sync`, `git scale pull` and a merge in the
+  root leave it on the branch it is on, and say so when that is not the topic:
+  `skip  repos/app (left on fix, not the topic feat; git topic join repos/app
+  moves it)`. Moving the root to another branch does move it: a topic command,
+  `git scale switch`, or `git switch` in the root with the
+  [hook](hooks.md#git-hooks) installed. One that is detached goes where the root
+  has it. One in the middle of a rebase, a merge or a bisect stays there,
+  whatever the root does.
 - **Inside it**, the commands about dependencies — `sync`, `ls`, `explain`,
   `require`, `git upgrade`, `check`, `clean` and the rest — are about its own.
   `git topic` and forwarded git commands are the outer root's, from anywhere

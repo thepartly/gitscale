@@ -24,7 +24,7 @@ With GitScale [installed](overview.md#install):
 git scale hook install --global --allow 'github.com/acme/*'
 #   or via native git:
 #       not available
-#       note: without the hook, run git scale sync after every clone and switch, and git scale pull instead of git pull
+#       note: without the hook, run git scale sync after every clone, git topic switch instead of git switch, and git scale pull instead of git pull
 ```
 
 See [git hooks](hooks.md#git-hooks).

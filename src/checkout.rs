@@ -565,7 +565,30 @@ pub fn stop_branch(
             )
         })
     } else {
-        crate::git::local_work(dest, planted)
+        // The branch that goes may not be the one the checkout is on.
+        crate::git::local_work(dest, planted).or_else(|| {
+            let ahead = crate::git::query(
+                dest,
+                &[
+                    "rev-list",
+                    "--count",
+                    &format!("refs/heads/{}", branch),
+                    "--not",
+                    "--remotes",
+                    "--tags",
+                ],
+            )?
+            .trim()
+            .parse::<usize>()
+            .ok()?;
+            (ahead > 0).then(|| {
+                format!(
+                    "{} not pushed on {}",
+                    crate::cache::plural(ahead, "commit", "commits"),
+                    branch
+                )
+            })
+        })
     };
     if let Some(work) = work {
         bail!("it has {}; commit and push it, or discard it, first", work);

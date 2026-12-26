@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-743 integration tests (321 normal, 255 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
+756 integration tests (324 normal, 265 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [own_root](#own_root) | 12 | 28 | 0 | 0 | 40 |
+| [own_root](#own_root) | 15 | 38 | 0 | 0 | 53 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -565,6 +565,12 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-021 | edge | `edge_021_an_unrequired_link_goes_and_its_target_stays` | A dependency taken out of the config while it is a link: the link goes, and what it pointed at stays. |
 | own_root-022 | normal | `normal_022_an_upgrade_leaves_the_joined_library_alone` | `git upgrade` in an own root, once the library it links to is released, raises the pin and leaves the joined checkout on its branch. |
 | own_root-023 | edge | `edge_023_one_that_holds_another_stays_at_its_pin` | A dependency with another placed inside its directory is not linked: that one would go in the joined checkout. It stays at its pin, though the joined one is at a commit only it has. |
+| own_root-024 | normal | `normal_024_a_sync_leaves_an_own_root_on_its_branch` | `sync` and `pull` leave an own root on the branch somebody put it on, with a config or without, and say so. What it declares is still placed. |
+| own_root-025 | normal | `normal_025_join_moves_it_back_to_the_topic` | `join` puts an own root that was switched away back on the topic, and refuses when its uncommitted changes conflict. |
+| own_root-026 | normal | `normal_026_switching_the_root_moves_its_own_roots` | Moving the root to another topic moves its own roots, however it is moved. |
+| own_root-027 | edge | `edge_027_a_detached_one_still_joins_its_topic` | Detached, nobody chose a branch for it: a sync puts it on the topic that has one of it. |
+| own_root-028 | edge | `edge_028_what_leaves_the_root_in_place_moves_none` | `git switch` that stays on the branch, a rebase or a bisect does not move the root, and so moves none of its own roots; nor does switching one of them. |
+| own_root-029 | edge | `edge_029_leave_keeps_the_topics_commits_from_another_branch` | Leaving the topic deletes its branch, so it is refused while the branch has commits that are not pushed, whatever branch the checkout is on. |
 | own_root-030 | edge | `edge_030_a_pin_no_ref_holds_is_not_work` | A dependency placed at a commit no branch or tag has any more holds nobody's work, and stops neither `leave` nor `finish`. |
 | own_root-031 | edge | `edge_031_a_build_in_a_dependency_does_not_stop_finish` | What a build wrote over a dependency does not stop `finish` halfway, though links beside it have to go and it cannot be moved to its pin. |
 | own_root-035 | edge | `edge_035_its_post_sync_does_not_inherit_the_outer_git_dir` | Started by a git hook of the outer root, which exports `GIT_DIR`, the `post_sync` of an own root still acts on its own repository. |
@@ -577,11 +583,18 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-042 | normal | `normal_042_git_runs_in_a_library_before_its_dependants` | A library goes before the own roots that depend on it, whatever their names; two that depend on each other do not wait for ever. |
 | own_root-043 | edge | `edge_043_a_leave_warns_of_a_dependant_it_cannot_read` | When an own root's config does not read as the library leaves, the leave says its dependencies are not placed. |
 | own_root-044 | edge | `edge_044_a_persons_own_link_is_kept` | A link a person put in the place of a dependency is theirs: it stays, and the placement says how to go on. |
+| own_root-045 | edge | `edge_045_a_forwarded_rebase_moves_none` | `git scale rebase` that stops at a conflict, and its `--continue`, leave each own root on its branch, as the rebase leaves the root on its own. |
+| own_root-046 | edge | `edge_046_one_in_the_middle_of_a_rebase_is_not_moved` | An own root in the middle of a rebase is left there by a sync, by a move of the root and by `join`: the rebase then ends with every commit. |
+| own_root-047 | edge | `edge_047_one_that_could_not_move_says_how_to` | One a switch of the root could not move says how to move it once it can be, and so does a sync that then leaves it. |
+| own_root-048 | edge | `edge_048_a_dependency_that_is_an_own_root_goes_back_to_its_pin` | A dependency of an own root that is a root of its own too goes back to its pin, as its others do. |
 | own_root-049 | edge | `edge_049_an_unreadable_dependency_counts_as_work` | A dependency whose status git cannot read may hold work: it stops `finish`, and keeps a checkout nothing asks for any more. |
 | own_root-050 | edge | `edge_050_another_major_is_named_and_does_not_keep_the_branch` | An own root in another major of the library does not hold its branch: no upgrade of it would let go. It is named as the branch goes. |
 | own_root-051 | edge | `edge_051_another_topics_commits_do_not_keep_a_nested_checkout` | Another topic's commits on a library do not hold a clean checkout of it placed inside the one a link replaces. |
+| own_root-052 | edge | `edge_052_a_rebase_further_in_is_left_alone` | A dependency that is an own root too, in the middle of a rebase, is left there; so are the dependencies of an own root in the middle of one. |
+| own_root-053 | edge | `edge_053_the_way_back_is_named_from_inside_the_child` | The command a skip names works where it was typed, the child itself included. |
 | own_root-054 | edge | `edge_054_a_nested_clones_other_branches_are_work` | A clone made by hand inside the checkout a link would replace goes with its branches and its stash: work on either keeps it. |
 | own_root-055 | edge | `edge_055_a_higher_major_is_named_too` | An own root in a higher major than the release does not hold it either: it is named as the branch goes. |
+| own_root-056 | edge | `edge_056_a_dependant_in_the_middle_of_a_rebase_is_named` | Joining or leaving a library says which dependants it did not touch, for being in the middle of a rebase, and what brings them up to date. |
 
 ### placement
 
