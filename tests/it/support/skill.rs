@@ -4,9 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 pub fn home(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/playground")
-        .join(format!("{}-skill-{}", std::process::id(), name));
+    let dir = super::tests_base().join("playground").join(format!(
+        "{}-skill-{}",
+        std::process::id(),
+        name
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

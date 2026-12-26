@@ -34,6 +34,10 @@ GITSCALE_TEST_REGISTRY=localhost:5000 cargo test --test it registry::
 Where `localhost:5000` is refused — inside the devbox or an agent sandbox —
 use the service name instead: `GITSCALE_TEST_REGISTRY=registry:5000`.
 
+Fixtures go in `tests/`, or in `gitscale-tests/` in the system's temporary
+directory when the checkout is itself inside a GitScale workspace, so that no
+test finds that workspace.
+
 ## Naming
 
 An integration test is named

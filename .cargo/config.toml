@@ -40,6 +40,9 @@ CI = { value = "", force = true }
 GITLAB_CI = { value = "", force = true }
 CI_JOB_TOKEN = { value = "", force = true }
 GITHUB_ACTIONS = { value = "", force = true }
+GITHUB_BASE_REF = { value = "", force = true }
+CI_MERGE_REQUEST_TARGET_BRANCH_NAME = { value = "", force = true }
+CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = { value = "", force = true }
 
 # The network: tests never reach a real host. Fixtures name hosts such as
 # github.com or gitlab.invalid for the allowlist and the CI rewrites to judge,
