@@ -397,8 +397,91 @@ fn ensure_store(path: &Path, url: &str) -> Result<()> {
             true,
         )?;
     }
+    // Only a saving: without it the fetch brings everything.
+    if let Some(from) = outer_store(path) {
+        if seed(&from, &staging).is_err() {
+            let _ = fs::remove_dir_all(staging.join("objects"));
+            let _ = fs::remove_dir_all(staging.join("refs"));
+            let _ = fs::remove_file(staging.join("packed-refs"));
+            git_in(&staging, &["init", "--bare", "--quiet"], true)?;
+        }
+    }
     fs::rename(&staging, path)
         .with_context(|| format!("cannot move the new store into {}", path.display()))?;
+    Ok(())
+}
+
+/// The outer root's store of the same repository as the own root's store at
+/// `path`, `<outer>/repos/<own root>.git/gitscale/repos/<name>.git`.
+fn outer_store(path: &Path) -> Option<PathBuf> {
+    let own_root = path.ancestors().nth(3)?;
+    let repos = own_root.parent()?;
+    let outer = repos.join(path.file_name()?);
+    (repos.ends_with(Path::new(GITSCALE).join(REPOS)) && is_repository(&outer)).then_some(outer)
+}
+
+/// Start the empty store `into` from what `from` has fetched of the same
+/// remote, so that a fetch brings only what is missing. Its files are hard
+/// links: they take no space, and removing either store leaves the other
+/// whole. Its local branches are not taken: they are developed there.
+fn seed(from: &Path, into: &Path) -> Result<()> {
+    // Not whole by itself.
+    for partial in ["shallow", "objects/info/alternates"] {
+        if from.join(partial).exists() {
+            anyhow::bail!("{} borrows its history", from.display());
+        }
+    }
+    // Read before the objects, which only grow until a `gc`.
+    let refs = git_in(
+        from,
+        &[
+            "for-each-ref",
+            "--format=%(if)%(symref)%(then)%(else)create %(refname) %(objectname)%(end)",
+            "refs/remotes/origin",
+            "refs/tags",
+        ],
+        true,
+    )?;
+    // Loose ones first: a `gc` meanwhile moves them into a pack, never back.
+    // It deletes what it packed, so a file gone here fails the whole of it.
+    let (packs, loose): (Vec<_>, Vec<_>) = fs::read_dir(from.join("objects"))?
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|dir| dir.file_name() != "info")
+        .partition(|dir| dir.file_name() == "pack");
+    for dir in loose.iter().chain(&packs) {
+        let to = into.join("objects").join(dir.file_name());
+        fs::create_dir_all(&to)?;
+        for file in fs::read_dir(dir.path())? {
+            let file = file?;
+            let name = file.file_name().to_string_lossy().to_string();
+            // Of a fetch that was interrupted, or is running, or an index of
+            // that store's packs, which git makes again.
+            if ["tmp_", ".tmp-", "multi-pack-index"]
+                .iter()
+                .any(|start| name.starts_with(start))
+                || [".keep", ".lock"].iter().any(|end| name.ends_with(end))
+            {
+                continue;
+            }
+            if name.ends_with(".promisor") {
+                anyhow::bail!("{} is a partial clone", from.display());
+            }
+            fs::hard_link(file.path(), to.join(name))?;
+        }
+    }
+    let input: Vec<u8> = refs
+        .stdout
+        .split_inclusive(|b| *b == b'\n')
+        .filter(|line| line.len() > 1)
+        .flatten()
+        .copied()
+        .collect();
+    let created = crate::git::run_git_input(&["update-ref", "--stdin"], Some(into), &input)?;
+    if !created.status.success() {
+        anyhow::bail!("cannot copy the refs of {}", from.display());
+    }
+    git_in(into, &["pack-refs", "--all"], true)?;
     Ok(())
 }
 

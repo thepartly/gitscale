@@ -383,7 +383,8 @@ different versions:
     placement; `git scale sync --force` replaces it, and what it held is lost.
     Files git ignores go with any checkout a link replaces.
 - **Its stores** are in its own store, shared by every worktree of the outer
-  root.
+  root. One for a repository the outer root has a store of starts from that
+  one's files, as hard links, and fetches only what is missing.
 
 ## Unlinked checkouts
 

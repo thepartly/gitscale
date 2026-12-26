@@ -1794,3 +1794,76 @@ fn edge_060_a_symlink_a_dependency_tracks_is_its_content() {
         assert!(installed.is_symlink(), "{:?}", command);
     }
 }
+
+/// The store of a dependency the outer root has too starts from the files
+/// that store holds, not from a download, and has none of its local branches.
+/// Either outlives the other.
+#[test]
+fn edge_061_a_store_starts_from_the_outer_roots() {
+    use std::os::unix::fs::MetadataExt;
+    let g = group("own_seeded_store");
+    ok(&gs(&g.ws, &["sync", "repos/lib"]));
+    let repos = g.ws.join(".git/gitscale/repos");
+    let store = |dir: &std::path::Path, name: &str| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                let file = p.file_name().unwrap().to_string_lossy().to_string();
+                file.contains(name) && file.ends_with(".git")
+            })
+            .unwrap()
+    };
+    let outer = store(&repos, "-lib-");
+    run_git_pub(&outer, &["branch", "somebodys", "v1.0.0"]);
+    run_git_pub(&outer, &["repack", "-q", "-a", "-d"]);
+    let passing = ["tmp_pack_x", "pack-x.keep", "multi-pack-index.lock"];
+    for name in passing {
+        std::fs::write(outer.join("objects/pack").join(name), "").unwrap();
+    }
+    // Released since the outer root fetched.
+    let work = g.env.repos_remote.join("lib-work");
+    run_git_pub(
+        &g.env.repos_remote,
+        &[
+            "clone",
+            "-q",
+            g.lib.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    identity(&work);
+    run_git_pub(&work, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    run_git_pub(&work, &["push", "-q", "origin", "HEAD:refs/heads/later"]);
+
+    g.join(&["repos/app"]);
+    let inner = store(&store(&repos, "-app-").join("gitscale/repos"), "-lib-");
+    let pack = |store: &std::path::Path| {
+        std::fs::read_dir(store.join("objects/pack"))
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "pack"))
+            .map(|e| e.metadata().unwrap().ino())
+            .collect::<Vec<_>>()
+    };
+    let shared = pack(&outer);
+    assert_eq!(shared.len(), 1);
+    assert!(pack(&inner).contains(&shared[0]));
+    for name in passing {
+        assert!(!inner.join("objects/pack").join(name).exists(), "{}", name);
+    }
+    assert!(!crate::support::worktrees::has_ref(
+        &inner,
+        "refs/heads/somebodys"
+    ));
+    for name in ["refs/tags/v1.0.0", "refs/remotes/origin/later"] {
+        assert!(crate::support::worktrees::has_ref(&inner, name), "{}", name);
+    }
+    assert_eq!(
+        head(&g.dir("repos/app/imports/lib")),
+        tag_commit(&g.lib, "v1.0.0")
+    );
+
+    std::fs::remove_dir_all(outer.join("objects")).unwrap();
+    run_git_pub(&inner, &["fsck", "--full"]);
+}
