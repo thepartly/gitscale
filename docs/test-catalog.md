@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-702 integration tests (309 normal, 226 edge, 145 error, 22 perf), 41 of them ignored; 173 unit tests.
+703 integration tests (309 normal, 227 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [placement](#placement) | 6 | 14 | 8 | 1 | 29 |
+| [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
 | [registry](#registry) | 11 | 9 | 8 | 2 | 30 |
@@ -565,11 +565,12 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | placement-022 | edge | `edge_022_a_branch_wins_over_a_tag_of_the_same_name` | A branch and a tag may share a name; the branch wins, as the resolver documents (`ls_remote_revision`). |
 | placement-023 | edge | `edge_023_with_no_entries_says_there_is_nothing_to_sync` | A config with no entries has nothing to sync: the command says so and succeeds. |
 | placement-024 | edge | `edge_024_a_commit_on_a_local_branch_does_not_block_a_move` | Commits on a local branch are kept by the branch, so they do not block a move: the checkout moves to its new pin and the branch keeps the work. |
-| placement-025 | edge | `edge_025_moving_an_outer_checkout_leaves_a_nested_checkouts_write_bits` | **ignored: bug: restore_writable/apply_readonly on the outer checkout walk into the nested one, leaving its files read-only** Entries may nest (`deps` and `deps/inner`). Moving the outer checkout must leave the inner one's files as they were: a joined inner checkout stays writable. |
+| placement-025 | edge | `edge_025_moving_an_outer_checkout_leaves_a_nested_checkouts_write_bits` | Entries may nest (`deps` and `deps/inner`). Moving the outer checkout must leave the inner one's files as they were: a joined inner checkout stays writable. |
 | placement-026 | error | `error_026_a_revision_the_remote_lacks_fails_naming_it` | A revision the remote has neither as a branch nor as a tag fails the entry, naming the revision, and leaves nothing behind. |
 | placement-027 | error | `error_027_never_places_a_checkout_outside_the_workspace_through_a_symlink` | **ignored: bug: directories are checked lexically only, so a symlinked component lets a checkout land outside the workspace** A checkout stays inside the workspace even when a directory on its path is a symlink out of it — one the root repository tracks arrives with any branch, just as the config does. |
 | placement-028 | perf | `perf_028_fetches_each_store_once_per_placement` | Each store is fetched once per sync, however many times resolution and placement ask for it — the first sync and every later one. |
 | placement-029 | edge | `edge_029_a_name_with_a_trailing_slash_selects_its_entry` | **ignored: bug: names are matched as exact strings, so `sync libs/lib1/` is 'Unknown repos: libs/lib1/'** A name with a trailing slash — what shell completion of a directory gives — selects the entry, as it does for `git topic join`. |
+| placement-030 | edge | `edge_030_joining_an_outer_checkout_leaves_a_nested_one_read_only` | Joining the outer checkout makes it writable, and leaves a nested one that stays at its pin read-only. |
 
 ### post_sync
 
