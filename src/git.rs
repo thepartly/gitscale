@@ -531,7 +531,7 @@ pub fn restore_writable(dest: &Path) -> Result<()> {
 /// Clear every write bit (`writable = false`) or restore the owner's
 /// (`writable = true`) on each file under `dest`, at any depth. Symlinks are
 /// left alone, and so is anything `skip` names; a skipped directory is still
-/// walked.
+/// walked. A repository nested under `dest` is not.
 pub(crate) fn set_write_bits(
     dest: &Path,
     writable: bool,
@@ -576,7 +576,9 @@ fn walkdir_recursive(dir: &Path, result: &mut Vec<PathBuf>) {
             continue;
         }
         result.push(path.clone());
-        if path.is_dir() && !path.is_symlink() {
+        // A repository of its own in there — a dependency's checkout — keeps
+        // its files as its own placement left them.
+        if path.is_dir() && !path.is_symlink() && !path.join(".git").exists() {
             walkdir_recursive(&path, result);
         }
     }

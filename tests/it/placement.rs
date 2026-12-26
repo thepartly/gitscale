@@ -588,7 +588,6 @@ fn edge_024_a_commit_on_a_local_branch_does_not_block_a_move() {
 /// must leave the inner one's files as they were: a joined inner checkout
 /// stays writable.
 #[test]
-#[ignore = "bug: restore_writable/apply_readonly on the outer checkout walk into the nested one, leaving its files read-only"]
 fn edge_025_moving_an_outer_checkout_leaves_a_nested_checkouts_write_bits() {
     use std::os::unix::fs::PermissionsExt;
     let writable =
@@ -624,6 +623,32 @@ fn edge_025_moving_an_outer_checkout_leaves_a_nested_checkouts_write_bits() {
         writable(&file),
         "the developed nested checkout lost its write bits"
     );
+}
+
+/// Joining the outer checkout makes it writable, and leaves a nested one that
+/// stays at its pin read-only.
+#[test]
+fn edge_030_joining_an_outer_checkout_leaves_a_nested_one_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let writable =
+        |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o200 != 0;
+
+    let env = TestEnv::new("join_nested_write_bits");
+    let outer = env.create_bare_repo("outer", "main", &[("o.txt", "o")]);
+    let inner = env.create_bare_repo("inner", "main", &[("i.txt", "i")]);
+    env.write_config(&format!(
+        "[repos]\n\"deps\" = {{ url = \"{}\", revision = \"main\" }}\n\
+         \"deps/inner\" = {{ url = \"{}\", revision = \"main\" }}\n",
+        outer.display(),
+        inner.display()
+    ));
+    env.init_playground_git();
+    assert!(env.run(&["sync"]).success);
+    run_git_pub(&env.playground, &["switch", "-q", "-c", "feat/x"]);
+    let out = env.run(&["topic", "join", "deps"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    assert!(writable(&env.playground.join("deps/o.txt")));
+    assert!(!writable(&env.playground.join("deps/inner/i.txt")));
 }
 
 /// A name with a trailing slash — what shell completion of a directory
