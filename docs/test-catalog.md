@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-762 integration tests (324 normal, 271 edge, 145 error, 22 perf), 40 of them ignored; 175 unit tests.
+763 integration tests (324 normal, 272 edge, 145 error, 22 perf), 39 of them ignored; 175 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [own_root](#own_root) | 15 | 41 | 0 | 0 | 56 |
+| [own_root](#own_root) | 15 | 42 | 0 | 0 | 57 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -474,7 +474,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | links-018 | edge | `edge_018_placement_replaces_an_in_workspace_symlink_with_a_checkout` | Any other symlink at an entry path is replaced by a real checkout: placement lands where a fresh one would, and the checkout the link pointed at is left untouched. |
 | links-019 | edge | `edge_019_sync_skips_a_clone_holding_untracked_files` | Untracked files are work too, even unstaged: a clone holding one is not replaced by the link without `--force`. |
 | links-020 | edge | `edge_020_sync_never_replaces_a_plain_directory_at_a_link_path` | **ignored: bug: is_tree_modified runs git in the plain directory, which answers for repoA; with libs/ ignored there the directory is deleted** Where a link belongs, a plain directory with no repository of its own — files copied in by hand, say — holds nobody knows what. `sync` must not take it for a clean clone (git run inside it answers for the repository around it) and delete it. |
-| links-021 | edge | `edge_021_sync_leaves_a_symlink_the_repository_tracks` | **ignored: bug: orphan detection only looks at where a link points, so a tracked symlink to a root child is removed as an orphan** A symlink the repository itself tracks is its content, not a link gitscale planted — even one that points at a direct child of the root, broken or not. `sync` leaves it alone, `--force` included. |
+| links-021 | edge | `edge_021_sync_leaves_a_symlink_the_repository_tracks` | A symlink the repository itself tracks is its content, not a link gitscale planted — even one that points at a direct child of the root, broken or not. `sync` leaves it alone, `--force` included. |
 
 ### ls
 
@@ -600,6 +600,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-057 | edge | `edge_057_work_inside_keeps_a_checkout_nothing_needs` | A checkout nothing asks for any more is kept while one the root placed inside it holds work, which its own status does not show. |
 | own_root-058 | edge | `edge_058_changes_a_rebase_set_aside_keep_the_checkout` | A rebase that set changes aside shows a clean status: the checkout is kept for being in the middle of one. |
 | own_root-059 | edge | `edge_059_nested_checkouts_nothing_needs_go_together` | Two checkouts nothing needs, one inside the other and both clean, go in one sync. |
+| own_root-060 | edge | `edge_060_a_symlink_a_dependency_tracks_is_its_content` | A dependency of an own root may track symlinks to its own files, which are under the hoist directory there, and a package manager links inside it: they are not gitscale's, so placing it neither fails nor, with `--force`, deletes them. |
 
 ### placement
 

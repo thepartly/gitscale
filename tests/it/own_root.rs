@@ -1737,3 +1737,60 @@ fn edge_059_nested_checkouts_nothing_needs_go_together() {
     ok(&gs(&g.ws, &["sync"]));
     assert!(!g.dir("repos/plain").exists());
 }
+
+/// A dependency of an own root may track symlinks to its own files, which are
+/// under the hoist directory there, and a package manager links inside it: they
+/// are not gitscale's, so placing it neither fails nor, with `--force`, deletes
+/// them.
+#[test]
+fn edge_060_a_symlink_a_dependency_tracks_is_its_content() {
+    let g = group("own_tracked_symlink");
+    let work = g.env.repos_remote.join("lib-work");
+    run_git_pub(
+        &g.env.repos_remote,
+        &[
+            "clone",
+            "-q",
+            g.lib.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    identity(&work);
+    run_git_pub(&work, &["checkout", "-q", "-B", "linked", "v1.0.0"]);
+    std::fs::create_dir_all(work.join("pkg/a")).unwrap();
+    std::os::unix::fs::symlink("../../README.md", work.join("pkg/a/README.md")).unwrap();
+    run_git_pub(&work, &["add", "-A"]);
+    run_git_pub(&work, &["commit", "-q", "-m", "link"]);
+    run_git_pub(&work, &["tag", "v1.0.1"]);
+    run_git_pub(&work, &["push", "-q", "origin", "v1.0.1"]);
+
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    edit(&path, &config.replace("v1.0.0", "v1.0.1"));
+    let link = app.join("imports/lib/pkg/a/README.md");
+    ok(&gs(&app, &["sync"]));
+    // What a package manager installs there, which no repository tracks.
+    let lib = app.join("imports/lib");
+    let installed = lib.join("node_modules/x");
+    std::fs::create_dir_all(lib.join("node_modules/.store/x")).unwrap();
+    std::os::unix::fs::symlink(".store/x", &installed).unwrap();
+    for (dir, command) in [
+        (&app, &["sync"][..]),
+        (&g.ws, &["sync"][..]),
+        (&g.ws, &["topic", "join", "repos/app"][..]),
+        (&app, &["sync", "--force"][..]),
+    ] {
+        let out = gs(dir, command);
+        ok(&out);
+        assert!(
+            !out.stdout.contains("orphan") && !out.stderr.contains("not placed"),
+            "{}{}",
+            out.stdout,
+            out.stderr
+        );
+        assert!(link.is_symlink(), "{:?}", command);
+        assert!(installed.is_symlink(), "{:?}", command);
+    }
+}

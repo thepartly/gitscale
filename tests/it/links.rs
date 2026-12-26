@@ -594,7 +594,6 @@ fn edge_020_sync_never_replaces_a_plain_directory_at_a_link_path() {
 /// gitscale planted — even one that points at a direct child of the root,
 /// broken or not. `sync` leaves it alone, `--force` included.
 #[test]
-#[ignore = "bug: orphan detection only looks at where a link points, so a tracked symlink to a root child is removed as an orphan"]
 fn edge_021_sync_leaves_a_symlink_the_repository_tracks() {
     let env = TestEnv::new("links_tracked_symlink");
     let bare = env.create_bare_repo("repoA", "main", &[("a.txt", "a")]);

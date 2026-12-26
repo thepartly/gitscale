@@ -323,7 +323,8 @@ pub struct OrphanLink {
 /// checkout, is relative and points at what gitscale links to — a direct child
 /// of the config root, a checkout of the workspace, or anything under the
 /// hoist directory — and is not in the current `expected` symlink set. This
-/// heuristic avoids removing a user's own internal symlinks.
+/// heuristic avoids removing a user's own internal symlinks. One its repository
+/// tracks is a file of that repository, wherever it points.
 pub fn find_orphan_links(
     entries: &[RepoEntry],
     config_root: &Path,
@@ -352,7 +353,28 @@ pub fn find_orphan_links(
         }
         scan_orphans(&repo_dir, &targets, &expected_set, &mut orphans);
     }
+    let mut tracked = std::collections::HashMap::new();
+    orphans.retain(|orphan| !is_tracked(&config_root.join(&orphan.link_path), &mut tracked));
     orphans
+}
+
+/// Whether the repository the symlink at `link` sits in tracks it, or cannot
+/// say. `tracked` keeps what each repository answered, so git runs once in each.
+fn is_tracked(
+    link: &Path,
+    tracked: &mut std::collections::HashMap<PathBuf, Option<std::collections::HashSet<PathBuf>>>,
+) -> bool {
+    let Some(repo) = link.ancestors().skip(1).find(|d| d.join(".git").exists()) else {
+        return false;
+    };
+    let Ok(path) = link.strip_prefix(repo) else {
+        return false;
+    };
+    tracked
+        .entry(repo.to_path_buf())
+        .or_insert_with(|| crate::git::tracked_symlinks(repo))
+        .as_ref()
+        .is_none_or(|links| links.contains(path))
 }
 
 /// What a gitscale link may point at.
@@ -364,9 +386,24 @@ struct Targets {
 
 impl Targets {
     fn covers(&self, resolved: &Path) -> bool {
+        // gitscale links to a checkout, never to something in one: that is the
+        // repository's own link, or a package manager's.
+        let in_a_checkout = !self.is_checkout(resolved)
+            && resolved
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| *dir != self.root)
+                .any(|dir| self.is_checkout(dir));
+        if in_a_checkout {
+            return false;
+        }
         resolved.parent() == Some(self.root.as_path())
             || self.checkouts.contains(resolved)
             || (resolved.starts_with(&self.hoist) && resolved != self.hoist)
+    }
+
+    fn is_checkout(&self, dir: &Path) -> bool {
+        self.checkouts.contains(dir) || dir.join(".git").exists()
     }
 }
 

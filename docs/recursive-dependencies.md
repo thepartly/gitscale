@@ -415,8 +415,9 @@ uncommitted changes, unpushed commits or stash; files git ignores go with it), a
 kept otherwise, with placement failing until it is dealt with or `--force` is
 given. See [placement](stores.md#placement).
 
-Symlinks you created yourself, and anything absolute or pointing elsewhere, are
-never touched.
+A symlink the repository tracks is one of its files, and is never touched. Nor is
+one pointing at something inside a checkout, as a package manager makes, one you
+created yourself, or anything absolute or pointing elsewhere.
 
 ## When resolution asks the remotes
 
