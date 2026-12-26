@@ -114,7 +114,7 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<()> {
-    let (config, root) = crate::config::load_workspace(start)?;
+    let (config, root) = crate::config::load_outer_workspace(start)?;
     // The git command itself comes first; GitScale's options may follow it.
     let mut opts = before.clone();
     let mut args = args.to_vec();

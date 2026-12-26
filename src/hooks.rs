@@ -49,10 +49,11 @@ pub fn run_post_sync(hooks: &Hooks, cwd: &Path, verbose: bool, out: &mut dyn Wri
     if verbose {
         writeln!(out, "  hook  post_sync: {}", cmd)?;
     }
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(cwd)
+    let mut shell = Command::new("sh");
+    shell.arg("-c").arg(cmd).current_dir(cwd);
+    // Started by a git hook in another repository, it would act on that one.
+    crate::git::forget_repo_location(&mut shell);
+    let status = shell
         .status()
         .with_context(|| format!("failed to run post_sync hook: {}", cmd))?;
     if !status.success() {

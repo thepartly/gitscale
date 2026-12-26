@@ -10,7 +10,7 @@ GitScale checks out the repositories a root `.gitscale.toml` declares, and their
 
 The **topic** is the root's current branch. Children that join it go on a branch of the same name, and CI uses same-named branches, so no config changes until a layer is released. On a pinned branch (by default the root's default branch) there is no topic.
 
-A child is never a workspace of its own: every command typed inside one acts on the whole workspace, and directory arguments are paths from the current directory (`.` inside a child).
+A command typed inside a child acts on the whole workspace, and directory arguments are paths from the current directory (`.` inside a child). The exception is a child the root declares `recursive = false`, a root of its own: inside it `sync`, `ls`, `require`, `git upgrade`, `check` and `clean` act on its own dependencies, which `git topic join` places at its pins, while `git topic` and `git scale <git command>` still act on the outer root. Its dependencies are detached and read-only: change one by joining its repository at the outer root.
 
 Docs: https://github.com/thepartly/gitscale/blob/v{{version}}/docs/ — offline: `gitscale help <command>`.
 

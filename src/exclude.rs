@@ -22,9 +22,12 @@ const END: &str = "# gitscale: end";
 /// places it: the root's, listing every checkout, and each git checkout's,
 /// listing the links planted in it and the checkouts inside it.
 pub fn update(config_root: &Path, resolution: &Resolution) -> Result<()> {
-    let locks = crate::git::common_dir(config_root)
-        .unwrap_or_else(|| config_root.join(".git"))
-        .join("gitscale/locks");
+    let locks_of = |dir: &Path| {
+        crate::git::common_dir(dir)
+            .unwrap_or_else(|| dir.join(".git"))
+            .join("gitscale/locks")
+    };
+    let locks = locks_of(config_root);
     let dirs: Vec<&str> = resolution
         .slots
         .iter()
@@ -53,7 +56,13 @@ pub fn update(config_root: &Path, resolution: &Resolution) -> Result<()> {
                 }
             }
         }
-        write_block(&locks, &dest, patterns)?;
+        if !slot.recursive && crate::config::is_own_root(&dest) {
+            // Its own block is its own placement's, under that placement's
+            // lock; what this root checks out inside it goes in another.
+            write_block_as(&locks_of(&dest), &dest, &dest.join(".git"), patterns)?;
+        } else {
+            write_block(&locks, &dest, patterns)?;
+        }
     }
     Ok(())
 }
@@ -73,15 +82,23 @@ fn anchored(path: &str) -> String {
 
 /// Replace the block of the worktree at `worktree` in its repository's
 /// `info/exclude` with `patterns`.
-fn write_block(locks: &Path, worktree: &Path, mut patterns: Vec<String>) -> Result<()> {
+fn write_block(locks: &Path, worktree: &Path, patterns: Vec<String>) -> Result<()> {
+    write_block_as(locks, worktree, worktree, patterns)
+}
+
+/// [`write_block`], for the block that goes when `owner` does.
+fn write_block_as(
+    locks: &Path,
+    worktree: &Path,
+    owner: &Path,
+    mut patterns: Vec<String>,
+) -> Result<()> {
     let Some(file) = crate::git::git_path(worktree, "info/exclude") else {
         return Ok(());
     };
     patterns.sort();
     patterns.dedup();
-    let key = worktree
-        .canonicalize()
-        .unwrap_or_else(|_| worktree.to_path_buf());
+    let key = owner.canonicalize().unwrap_or_else(|_| owner.to_path_buf());
     let name = format!(
         "exclude-{}",
         crate::store::entry_name(&file.to_string_lossy())

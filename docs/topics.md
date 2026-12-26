@@ -324,6 +324,12 @@ paths from the current directory; see [directory arguments](cli.md#directory-arg
   of the topic brings it back wherever the topic is checked out. `leave` and
   `finish` remove the checkout again when that loses nothing; one that was
   on disk before it joined stays.
+- An entry with `recursive = false` is
+  [a root of its own](recursive-dependencies.md#a-root-of-its-own): `join`
+  places its dependencies too. When that fails the join stands, with a warning.
+  `leave` and `finish` refuse while one of them holds uncommitted changes on a
+  branch, or commits made detached. Uncommitted changes in a detached one, as a
+  build makes, do not count.
 - An entry the root **overrides** is refused: `imports/d is held by override in
   .gitscale.toml; remove the override first`.
 - A slot [held at its pin](#inside-a-topic) is refused.

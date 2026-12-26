@@ -43,10 +43,15 @@ const REPO_LOCATION_ENV: &[&str] = &[
 /// checkout of a branch the root does have moves the root.
 pub(crate) fn git_command() -> Command {
     let mut cmd = Command::new("git");
+    forget_repo_location(&mut cmd);
+    cmd
+}
+
+/// Have git, run by `cmd`, find its repository from the working directory.
+pub(crate) fn forget_repo_location(cmd: &mut Command) {
     for var in REPO_LOCATION_ENV {
         cmd.env_remove(var);
     }
-    cmd
 }
 
 /// Whether a person ran this command, at a terminal, and may answer a
@@ -667,6 +672,23 @@ pub(crate) fn ensure_switchable(dest: &Path, resets: Option<&str>, carry: bool) 
     }
 }
 
+/// The worktree's own ref for the commit of a remote's branch its placement
+/// detached it at.
+const PLACED: &str = "refs/worktree/gitscale-placed";
+
+/// Record that the checkout at `dest` is detached at `commit` because a
+/// remote's branch was there. Once that branch is merged and deleted, or
+/// rewritten, no other ref may hold the commit, and it would look like
+/// somebody's work.
+pub(crate) fn mark_placed(dest: &Path, commit: &str) -> Result<()> {
+    run_git(&["update-ref", PLACED, commit], Some(dest), true)?;
+    Ok(())
+}
+
+fn placed_from_remote(dest: &Path) -> Option<String> {
+    ref_exists(dest, PLACED).then(|| PLACED.to_string())
+}
+
 /// Commits HEAD, and the branch a move resets, hold that nothing else would
 /// once the move is made: no remote, no tag, no other local branch. A commit
 /// a shallow fetch brought — listed in `.git/shallow`, its parents never
@@ -680,6 +702,7 @@ fn commits_a_move_would_lose(dest: &Path, resets: Option<&str>) -> Result<Vec<St
         }
     }
     args.extend(["--not", "--tags", "--remotes"].map(String::from));
+    args.extend(placed_from_remote(dest));
     // Every other local branch keeps its commits through the move.
     let branches = query(
         dest,
@@ -752,6 +775,12 @@ pub fn local_work(dir: &Path, planted: &[String]) -> Option<String> {
     })
 }
 
+/// Whether the checkout at `dir` has uncommitted changes, or may: a status git
+/// cannot read does not say it is safe to delete.
+pub fn may_have_changes(dir: &Path, planted: &[String]) -> bool {
+    porcelain(dir).is_none() || uncommitted(dir, planted).is_some()
+}
+
 /// How many paths of the checkout at `dir` have uncommitted changes —
 /// tracked files changed, or untracked files other than the `planted` links
 /// (relative to `dir`) — or `None` when none do.
@@ -767,7 +796,10 @@ pub fn uncommitted(dir: &Path, planted: &[String]) -> Option<usize> {
 /// How many commits on HEAD of `dir` no remote or tag has. One a shallow
 /// fetch brought is the remote's, not somebody's work.
 pub fn unpushed(dir: &Path) -> usize {
-    let Some(listed) = query(dir, &["rev-list", "HEAD", "--not", "--remotes", "--tags"]) else {
+    let placed = placed_from_remote(dir);
+    let mut args = vec!["rev-list", "HEAD", "--not", "--remotes", "--tags"];
+    args.extend(placed.as_deref());
+    let Some(listed) = query(dir, &args) else {
         return 0;
     };
     let fetched: std::collections::HashSet<String> = git_path(dir, "shallow")
@@ -1097,21 +1129,20 @@ pub fn porcelain(dir: &Path) -> Option<Vec<(bool, String)>> {
 /// branch that was never pushed is all unpushed. A git failure counts as yes,
 /// since the answer decides whether a directory is deleted.
 pub(crate) fn has_unpushed_commits(path: &Path) -> bool {
-    run_git(
-        &[
-            "rev-list",
-            "-n",
-            "1",
-            "HEAD",
-            "--branches",
-            "--not",
-            "--remotes",
-        ],
-        Some(path),
-        false,
-    )
-    .map(|o| !o.status.success() || !stdout_str(&o).is_empty())
-    .unwrap_or(true)
+    let placed = placed_from_remote(path);
+    let mut args = vec![
+        "rev-list",
+        "-n",
+        "1",
+        "HEAD",
+        "--branches",
+        "--not",
+        "--remotes",
+    ];
+    args.extend(placed.as_deref());
+    run_git(&args, Some(path), false)
+        .map(|o| !o.status.success() || !stdout_str(&o).is_empty())
+        .unwrap_or(true)
 }
 
 fn has_stash(path: &Path) -> bool {
@@ -1137,17 +1168,22 @@ pub fn is_tree_modified(path: &Path) -> bool {
                 .iter()
                 .any(|(untracked, file)| !(*untracked && path.join(file).is_symlink()))
         })
-        .unwrap_or(false);
+        // Unreadable: nothing says it is safe to delete.
+        .unwrap_or(true);
     if dirty || has_unpushed_commits(path) || has_stash(path) {
         return true;
     }
-    let Some(config) =
+    // What it declares, and what gitscale placed there for it when it is a
+    // root of its own: its dependencies' too, which git does not show.
+    let mut inside = crate::ledger::git_checkouts(path);
+    inside.extend(
         crate::config::load_config_optional(&path.join(crate::config::CONFIG_FILENAME))
-    else {
-        return false;
-    };
-    config.repos.iter().any(|entry| {
-        let child = path.join(&entry.directory);
+            .into_iter()
+            .flat_map(|config| config.repos)
+            .map(|entry| entry.directory),
+    );
+    inside.iter().any(|dir| {
+        let child = path.join(dir);
         is_checkout(&child) && !child.is_symlink() && is_tree_modified(&child)
     })
 }

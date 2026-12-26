@@ -217,14 +217,15 @@ runs twice.
 
 A **child** is a checkout GitScale made: a worktree of one of the root's
 [stores](stores.md), whose git common dir is
-`<root common dir>/gitscale/repos/<name>.git`. A child is never a workspace of
-its own. A `git switch`, `git pull` or `git merge` run inside one fires the
+`<root common dir>/gitscale/repos/<name>.git`. Unless its root declares it
+`recursive = false` — see the end of this section — a child is not a workspace
+of its own. A `git switch`, `git pull` or `git merge` run inside one fires the
 hook there, and the hook places the whole workspace around it.
 
 `hook run` tells a child by its git common dir, which ends in
 `gitscale/repos/<name>.git`; anything else is a root if it has a
-`.gitscale.toml` at its top. A child's own `.gitscale.toml` does not make it a
-root. For a child, the placement:
+`.gitscale.toml` at its top. A child's own `.gitscale.toml` does not by itself
+make it a root. For a child, the placement:
 
 - finds the workspace root, as every command does — see
   [finding the workspace](cli.md#finding-the-workspace);
@@ -248,8 +249,10 @@ root. For a child, the placement:
 - checks the [allowlist](#the-hook-allowlist) against the workspace root's
   remote, not the child's: the root's `post_sync` is what runs.
 
-A child the root declares with [`recursive = false`](recursive-dependencies.md#turning-it-off-recursive--false)
-is handled the same way.
+A child the root declares with `recursive = false` is
+[a root of its own](recursive-dependencies.md#a-root-of-its-own): the hook
+places its dependencies, as in a clone of it, and nothing around it. The
+allowlist is then checked against its remote.
 
 So plain git in a child works like `git topic join`:
 

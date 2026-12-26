@@ -319,11 +319,43 @@ the next [placement](stores.md#placement).
 "vendor/tools" = { url = "https://github.com/org/tools.git", revision = "main", recursive = false }
 ```
 
-GitScale then does not read that repository's `.gitscale.toml` at all. It makes
-no requests for it, creates no symlinks inside it, and
+That repository's `.gitscale.toml` then has no part in this workspace's
+resolution: it makes no requests, gets no symlinks, and
 [`clean`](clean.md#per-repo-clean) cleans it without the keep-list that config
 would have supplied. An implicit checkout is read unless every request for it
 says `recursive = false`.
+
+### A root of its own
+
+An entry of the root with `recursive = false` is an **own root**: its
+dependencies are resolved from its own `.gitscale.toml`, at its own pins, as in
+a clone of it. Use it for a root that groups repositories which each build,
+test and release on their own, so that two of them may pin one library at
+different versions:
+
+```toml
+# the root that groups them
+[repos]
+"repos/app" = { url = "https://github.com/org/app.git", recursive = false }
+"repos/web" = { url = "https://github.com/org/web.git", recursive = false }
+```
+
+- **When they are placed.** `git topic join repos/app` places what `app`
+  declares, and every placement of the root keeps them current from then on. A
+  detached one that has none gets none, until a sync inside it. `post_sync` in
+  its config runs in it, each time. When they cannot be placed, the root's own
+  `post_sync` still runs, and the command exits non-zero — unless `repos/app` is
+  detached: then it is a warning.
+- **Inside it**, the commands about dependencies — `sync`, `ls`, `explain`,
+  `require`, `git upgrade`, `check`, `clean` and the rest — are about its own.
+  `git topic` and forwarded git commands are the outer root's, from anywhere
+  below it. See [finding the workspace](cli.md#finding-the-workspace).
+- **On a topic**, a dependency follows its remote's branch of the same name as
+  the own root's, detached and read-only as in CI, and returns to its pin when
+  the remote's branch is deleted. To change a library, join it at the outer
+  root.
+- **Its stores** are in its own store, shared by every worktree of the outer
+  root.
 
 ## Unlinked checkouts
 

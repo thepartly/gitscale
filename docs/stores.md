@@ -44,6 +44,9 @@ one set per root worktree, in that worktree's own git directory:
   gitscale/resolve/                   refs of repositories with no store: in CI, and ones taken as artefacts
 ```
 
+[A root of its own](recursive-dependencies.md#a-root-of-its-own) has the same
+layout, `<common>` being its store in the outer root.
+
 The main worktree's own git directory is `.git` itself; a linked worktree's is
 `<common>/worktrees/<id>/`, which git deletes along with the worktree.
 

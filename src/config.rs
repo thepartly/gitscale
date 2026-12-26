@@ -415,13 +415,29 @@ pub fn load_config_optional(config_path: &Path) -> Option<GitScaleConfig> {
 ///
 /// The workspace root is the nearest directory above `start` holding a
 /// config at the top of a git repository — unless that repository is a
-/// child, a checkout gitscale made: a child is never a workspace, so the
-/// search goes on up to the root whose stores the child belongs to. See
-/// [`find_root`].
+/// child, a checkout gitscale made, which belongs to the root whose stores
+/// it is a worktree of. A child its root declares `recursive = false` is a
+/// root of its own. See [`find_root`].
 pub fn load_workspace(start: Option<&Path>) -> Result<(GitScaleConfig, PathBuf)> {
-    let config_root = find_root(start)?;
-    let config = load_config(&config_root.join(CONFIG_FILENAME))?;
-    Ok((config, config_root))
+    load_root(find_root(start)?)
+}
+
+/// [`load_workspace`] for the commands about a whole topic, which go past
+/// every root that is itself a child: see [`find_outer_root`].
+pub fn load_outer_workspace(start: Option<&Path>) -> Result<(GitScaleConfig, PathBuf)> {
+    load_root(find_outer_root(start)?)
+}
+
+fn load_root(root: PathBuf) -> Result<(GitScaleConfig, PathBuf)> {
+    let path = root.join(CONFIG_FILENAME);
+    // Only a root that is itself a child is found without a config: it
+    // declares nothing.
+    let config = if path.is_file() {
+        load_config(&path)?
+    } else {
+        GitScaleConfig::default()
+    };
+    Ok((config, root))
 }
 
 /// The error for a directory in no workspace.
@@ -431,9 +447,11 @@ pub const NOT_IN_WORKSPACE: &str = "not inside a GitScale workspace";
 ///
 /// A repository is a child when its git common dir is one of a root's
 /// stores, `<root common dir>/gitscale/repos/<name>.git`; its workspace is
-/// then the repository above it whose common dir is that root's. Anything
-/// else with a config at its top — a clone made by hand inside a workspace —
-/// is a workspace of its own.
+/// then the repository above it whose common dir is that root's. A child
+/// that root declares `recursive = false` is an own root: the workspace of
+/// what is in it, with a config or without. Anything else with a config at
+/// its top — a clone made by hand inside a workspace — is a workspace of its
+/// own.
 pub fn find_root(start: Option<&Path>) -> Result<PathBuf> {
     let start = match start {
         Some(p) => p
@@ -456,7 +474,14 @@ pub fn find_root(start: Option<&Path>) -> Result<PathBuf> {
         match (&common, &wanted) {
             (Some(common), Some(want)) if has_config && common == want => return Ok(dir),
             (Some(common), None) => match child_of(common) {
-                Some(root_common) => wanted = Some(root_common),
+                Some(root_common) => {
+                    if let Some(parent) = root_above(&dir, &root_common) {
+                        if declares_own_root(&parent, &dir) {
+                            return Ok(dir);
+                        }
+                    }
+                    wanted = Some(root_common)
+                }
                 None if has_config => return Ok(dir),
                 None => {}
             },
@@ -476,6 +501,51 @@ pub fn find_root(start: Option<&Path>) -> Result<PathBuf> {
         ),
         None => bail!("{}", NOT_IN_WORKSPACE),
     }
+}
+
+/// The root above `start` that is no other root's child: from inside an own
+/// root, or inside one of its dependencies, the root that groups them all.
+pub fn find_outer_root(start: Option<&Path>) -> Result<PathBuf> {
+    let mut root = find_root(start)?;
+    while let Some(parent) = repo_top_common_dir(&root)
+        .and_then(|common| child_of(&common))
+        .and_then(|root_common| root_above(&root, &root_common))
+    {
+        root = parent;
+    }
+    Ok(root)
+}
+
+/// Whether the child whose top is `dir` is an own root: its root declares it
+/// `recursive = false`.
+pub fn is_own_root(dir: &Path) -> bool {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    repo_top_common_dir(&dir)
+        .and_then(|common| child_of(&common))
+        .and_then(|root_common| root_above(&dir, &root_common))
+        .is_some_and(|parent| declares_own_root(&parent, &dir))
+}
+
+/// The root above `child` whose common dir is `root_common`.
+fn root_above(child: &Path, root_common: &Path) -> Option<PathBuf> {
+    child
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join(CONFIG_FILENAME).is_file()
+                && repo_top_common_dir(dir).as_deref() == Some(root_common)
+        })
+        .map(Path::to_path_buf)
+}
+
+fn declares_own_root(parent: &Path, child: &Path) -> bool {
+    // A config that does not read is reported by the command that reads it.
+    load_config_optional(&parent.join(CONFIG_FILENAME)).is_some_and(|config| {
+        config
+            .repos
+            .iter()
+            .any(|e| !e.recursive && parent.join(&e.directory) == child)
+    })
 }
 
 /// The git common dir of the repository whose top is `dir`, canonical;

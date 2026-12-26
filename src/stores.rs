@@ -526,7 +526,7 @@ impl Repos for GitStores<'_> {
     }
 
     fn local_branch(&self, url: &str, branch: &str) -> Option<String> {
-        if self.store(url) != Store::Repo {
+        if self.sources.own_root || self.store(url) != Store::Repo {
             return None;
         }
         let path = self.repo_path(url);
@@ -537,7 +537,7 @@ impl Repos for GitStores<'_> {
     }
 
     fn local_topic(&self, url: &str, topic: &str) -> bool {
-        if self.store(url) != Store::Repo {
+        if self.sources.own_root || self.store(url) != Store::Repo {
             return false;
         }
         let path = self.repo_path(url);

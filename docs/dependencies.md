@@ -343,7 +343,8 @@ If a repository carries its own `.gitscale.toml`, GitScale reads it: what it
 declares is resolved with everything else, checked out once — under the
 [hoist directory](configuration.md#resolve), `imports/` unless configured, when
 the root does not declare it — and linked in place of a second
-checkout. Turn it off per entry with `recursive = false`. The whole mechanism
+checkout. Turn it off per entry with `recursive = false`, which makes that
+repository a root of its own. The whole mechanism
 is [its own page](recursive-dependencies.md).
 
 ---

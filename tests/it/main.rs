@@ -28,6 +28,7 @@ mod ls;
 mod man;
 mod network;
 mod output;
+mod own_root;
 mod placement;
 mod post_sync;
 mod prefer;
