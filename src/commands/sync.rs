@@ -29,6 +29,10 @@ pub struct Placement<'a> {
     /// A child left where git put it: a hook in that child runs placement
     /// for the rest of the workspace.
     pub leave: Option<&'a str>,
+    /// An own root on a branch is moved to where the root would have it. Only
+    /// what puts the root somewhere else does: whoever works in an own root
+    /// picked its branch, and is told rather than moved.
+    pub move_own_roots: bool,
     /// The line before the result lines; none when empty.
     pub heading: &'a str,
     /// Lazy repositories, by URL, placed although nothing else asks for
@@ -90,6 +94,7 @@ pub fn run(
             network: Network::Online,
             force,
             leave: None,
+            move_own_roots: false,
             heading: "Pulling latest changes...",
             named: &woken,
         },
@@ -205,13 +210,63 @@ pub fn place(
                 let Some(slot) = resolution.slot(name) else {
                     return RepoStatus::Fail(format!("{}: not resolved", name));
                 };
+                let own_root = !entry.recursive
+                    && !crate::git::is_ci()
+                    && crate::git::is_checkout(&dest)
+                    && crate::config::is_own_root(&dest);
+                if own_root && crate::git::mid_operation(&dest) {
+                    // Moved now, what git finishes later would lose commits.
+                    return RepoStatus::Skip(format!(
+                        "{} (left in the middle of a rebase, a merge or a bisect)",
+                        name
+                    ));
+                }
+                // Somebody works in it. One an own root depends on is no such
+                // place: it is detached, like the rest of what that has.
+                let kept = own_root && !sources.own_root;
+                let on = crate::git::current_branch(&dest).filter(|_| kept);
+                let root_branch = crate::git::current_branch(config_root);
+                if let (false, Some(on)) = (opts.move_own_roots, &on) {
+                    match &slot.topic {
+                        Some(topic) if topic.branch == *on => {}
+                        Some(topic) => {
+                            return RepoStatus::Skip(format!(
+                                "{} (left on {}, not the topic {}; git topic join {} moves it)",
+                                name,
+                                on,
+                                topic.branch,
+                                from_here(config_root, name)
+                            ))
+                        }
+                        None => {
+                            let way = root_branch
+                                .map(|b| format!("; git topic switch {} moves it", b))
+                                .unwrap_or_default();
+                            return RepoStatus::Skip(format!(
+                                "{} (left on {}, not at its pin{})",
+                                name, on, way
+                            ));
+                        }
+                    }
+                }
                 match placer.place(slot) {
                     Ok(message) => RepoStatus::Ok(message),
-                    Err(e) => RepoStatus::Fail(format!(
-                        "{}: {:#}",
-                        name,
-                        crate::git::with_revision_hint(&entry.revision, e)
-                    )),
+                    Err(e) => {
+                        // A pull would leave it where it is.
+                        let way = match (&on, root_branch) {
+                            (Some(on), Some(branch)) if opts.move_own_roots => format!(
+                                "; it stays on {} until then, and git topic switch {} moves it",
+                                on, branch
+                            ),
+                            _ => String::new(),
+                        };
+                        RepoStatus::Fail(format!(
+                            "{}: {:#}{}",
+                            name,
+                            crate::git::with_revision_hint(&entry.revision, e),
+                            way
+                        ))
+                    }
                 }
             },
             out,
@@ -329,6 +384,21 @@ pub fn place(
     failed_inside.map_or(Ok(()), Err)
 }
 
+/// The checkout `name` of the root as an argument typed where the command
+/// runs: a path from the current directory when that is in the workspace.
+fn from_here(config_root: &Path, name: &str) -> String {
+    let root = config_root
+        .canonicalize()
+        .unwrap_or_else(|_| config_root.to_path_buf());
+    match std::env::current_dir() {
+        Ok(cwd) if cwd == root.join(name) => ".".to_string(),
+        Ok(cwd) if cwd.starts_with(&root) => crate::resolve::relative_path(&cwd, &root.join(name))
+            .to_string_lossy()
+            .into_owned(),
+        _ => name.to_string(),
+    }
+}
+
 /// Whether an own root's dependencies are kept placed: it is on a branch, or
 /// has some already.
 pub fn in_use(dest: &Path) -> bool {
@@ -351,7 +421,8 @@ pub fn place_own_root(
     err: &mut dyn Write,
 ) -> Result<()> {
     let path = dest.join(crate::config::CONFIG_FILENAME);
-    if !path.is_file() || !crate::config::is_own_root(dest) {
+    // In the middle of a rebase its config is not the one it will end with.
+    if !path.is_file() || !crate::config::is_own_root(dest) || crate::git::mid_operation(dest) {
         return Ok(());
     }
     let config = crate::config::load_config(&path)?;
@@ -366,6 +437,7 @@ pub fn place_own_root(
             network,
             force,
             leave: None,
+            move_own_roots: false,
             heading: &format!("Placing the dependencies of {}...", name),
             named: &[],
         },

@@ -115,6 +115,7 @@ first. In order:
 | Directory holding files but no repository | `FAIL … exists but holds no git repository`. Left as it is — [`git scale clean -fd`](clean.md#a-directory-holding-no-repository) removes it, or move it aside, and run again |
 | A checkout that is not a worktree of its store | `FAIL … not a gitscale worktree`, left alone — see [checkouts GitScale did not make](#checkouts-gitscale-did-not-make) |
 | The child the [hook fired in](hooks.md#the-hook-in-a-child) | `skip (left where git put it)` |
+| A [root of its own](recursive-dependencies.md#a-root-of-its-own) somebody put on another branch | `skip (left on BRANCH, …)`: only a command that moves the root to another branch, or `git topic join`, moves it |
 | A link pointing out of the workspace | `skip (symlink)` |
 | Any other symlink | Removed and replaced by a checkout |
 | Artefact entry, no registry known for its host | `FAIL … no registry is known for …`, naming the [`[registries]`](configuration.md#registries) entry to add |

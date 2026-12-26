@@ -1274,7 +1274,7 @@ fn place(
         .is_some_and(crate::config::is_own_root)
         .then(|| root.or(child))
         .flatten();
-    if own_root.is_some_and(mid_operation) {
+    if own_root.is_some_and(crate::git::mid_operation) {
         return Ok(());
     }
     let (root, child) = match own_root {
@@ -1288,7 +1288,7 @@ fn place(
                 .with_context(|| format!("cannot resolve {}", child.display()))?;
             // In the middle of a rebase, a merge, a cherry-pick, a revert or a
             // bisect, the child is not where it will end: nothing moves yet.
-            if mid_operation(&child) {
+            if crate::git::mid_operation(&child) {
                 return Ok(());
             }
             let root = crate::config::find_root(Some(&child))?;
@@ -1329,6 +1329,7 @@ fn place(
                 },
                 force: false,
                 leave: leave.as_deref(),
+                move_own_roots: hook == "post-checkout" && leave.is_none() && moved(&repo),
                 heading: "Pulling latest changes...",
                 named: &[],
             },
@@ -1390,19 +1391,23 @@ fn place(
     }
 }
 
-/// Whether the repository at `dir` is in the middle of an operation git
-/// will finish later.
-fn mid_operation(dir: &Path) -> bool {
-    [
-        "rebase-merge",
-        "rebase-apply",
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "BISECT_LOG",
-    ]
-    .iter()
-    .any(|name| crate::git::git_path(dir, name).is_some_and(|p| p.exists()))
+/// Whether the checkout `post-checkout` fired for put the repository on another
+/// branch. `git switch` to the branch it is on fires it too, and so does a
+/// rebase or a bisect, which end where they began. With no reflog to ask, it
+/// did.
+fn moved(repo: &Path) -> bool {
+    if crate::git::mid_operation(repo) {
+        return false;
+    }
+    let Some(last) = crate::git::query(repo, &["reflog", "-1", "--format=%gs", "HEAD"])
+        .filter(|last| !last.trim().is_empty())
+    else {
+        return true;
+    };
+    last.trim()
+        .strip_prefix("checkout: moving from ")
+        .and_then(|moves| moves.split_once(" to "))
+        .is_some_and(|(from, to)| from != to)
 }
 
 /// The child at `dir` after a placement that left it where git put it: on

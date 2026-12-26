@@ -1188,6 +1188,21 @@ pub fn is_tree_modified(path: &Path) -> bool {
     })
 }
 
+/// Whether the repository at `dir` is in the middle of an operation git
+/// will finish later.
+pub fn mid_operation(dir: &Path) -> bool {
+    [
+        "rebase-merge",
+        "rebase-apply",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_LOG",
+    ]
+    .iter()
+    .any(|name| git_path(dir, name).is_some_and(|p| p.exists()))
+}
+
 /// Where resolution puts a checkout: on a topic branch, or detached at a
 /// commit. Neither, when it could not tell — a slot not resolved offline.
 #[derive(Debug, Clone, Default)]
