@@ -340,6 +340,7 @@ fn promote_topic(
         artefacts,
         verbose: false,
         fetch: true,
+        force: false,
     };
     for (slot, tag) in &leaving {
         let left = leave_topic(config_root, resolution, &placer, slot, tag)?;

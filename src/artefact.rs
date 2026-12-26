@@ -669,7 +669,11 @@ fn set_write_bits_file(path: &Path, writable: bool) -> Result<()> {
 
 /// Empty the artefact checkout at `dest` and drop its install record: what
 /// becomes of an image whose directory is about to hold a source checkout.
-pub fn uninstall(config_root: &Path, directory: &str) -> Result<()> {
+/// Work in a checkout placed inside it stops that, unless `force`.
+pub fn uninstall(config_root: &Path, directory: &str, force: bool) -> Result<()> {
+    if !force {
+        keep_work(config_root, directory)?;
+    }
     let dest = config_root.join(directory);
     if dest.is_dir() {
         restore_writable(&dest)?;
@@ -677,6 +681,19 @@ pub fn uninstall(config_root: &Path, directory: &str) -> Result<()> {
         fs::remove_dir(&dest).with_context(|| format!("cannot remove {}", dest.display()))?;
     }
     forget_install(config_root, directory);
+    Ok(())
+}
+
+/// Fail when emptying the artefact at `directory` would lose work.
+fn keep_work(config_root: &Path, directory: &str) -> Result<()> {
+    if let Some(work) = crate::checkout::work_within(config_root, directory) {
+        bail!(
+            "the artefact at {} is not replaced: {}; commit and push it first, or git \
+             scale sync --force to discard it",
+            directory,
+            work
+        );
+    }
     Ok(())
 }
 
@@ -806,14 +823,24 @@ impl Artefacts {
 
     /// Bring `dest` to the image of `entry`'s release, `commit` by
     /// resolution. Nothing to do, and nothing asked of the registry, when it
-    /// is already there — unless a fetch saw it re-published since.
-    pub fn pull(&self, entry: &RepoEntry, dest: &Path, commit: &str) -> Result<Pulled> {
+    /// is already there — unless a fetch saw it re-published since. Work in a
+    /// checkout placed inside it stops that, unless `force`.
+    pub fn pull(
+        &self,
+        entry: &RepoEntry,
+        dest: &Path,
+        commit: &str,
+        force: bool,
+    ) -> Result<Pulled> {
         let state = state_at(entry, dest, &self.markers(entry));
         if state.installed.is_some() && state.flags.is_empty() {
             return Ok(Pulled::Current(entry.revision.clone()));
         }
+        if !force {
+            keep_work(&self.config_root, &entry.directory)?;
+        }
         let (image, digest) = self.require(entry)?;
-        self.install(entry, dest, &image, commit, &digest)?;
+        self.install(entry, dest, &image, commit, &digest, force)?;
         Ok(Pulled::Updated(entry.revision.clone()))
     }
 
@@ -1059,10 +1086,15 @@ impl Artefacts {
         image: &Image,
         commit: &str,
         digest: &str,
+        force: bool,
     ) -> Result<()> {
         // Everything is downloaded and checked before the old files go, so a
         // registry that fails part way leaves the installed version alone.
         let obtained = self.obtain(entry, image, digest)?;
+        // Again: somebody may have started work during the download.
+        if !force {
+            keep_work(&self.config_root, &entry.directory)?;
+        }
         fs::create_dir_all(dest).with_context(|| format!("cannot create {}", dest.display()))?;
         let markers = self.markers(entry);
         // Gone until the new files are all in, so a failure part way is not

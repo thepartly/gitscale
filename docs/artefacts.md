@@ -620,7 +620,10 @@ A checkout taken as an artefact holds the image and nothing else.
   [`git scale clean`](clean.md) keeps them whole.
 
 The directory holds the artefact's files and nothing else — dot files
-included, all of them read-only, all of them replaced on update. GitScale
+included, all of them read-only, all of them replaced on update. A checkout
+the workspace places inside it is replaced along with them, so one with
+uncommitted changes, or commits not pushed, stops the update; `--force`
+discards them. GitScale
 assumes nothing about their names. What it records about a checkout — the
 release and image digest installed, and what the last fetch saw — is
 kept outside it, in the root worktree's git directory (`gitscale/artefacts/`).

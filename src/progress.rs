@@ -71,7 +71,8 @@ where
 }
 
 /// Run operations on repos in parallel with a live-updating display on TTY,
-/// or sequentially to a writer for non-TTY / tests.
+/// or sequentially to a writer for non-TTY / tests. A directory inside another
+/// of `names` waits for that one, which may replace everything in it.
 ///
 /// `interactive`: when true, use indicatif progress bars directly on stderr.
 /// An empty `heading` prints none. Returns the number of failures.
@@ -97,6 +98,48 @@ where
             writeln!(out, "{}", heading)?;
         }
         run_sequential(names, &op, out, err)
+    }
+}
+
+/// The names whose operation is over.
+#[derive(Default)]
+struct Finished {
+    names: std::sync::Mutex<std::collections::HashSet<String>>,
+    changed: std::sync::Condvar,
+}
+
+impl Finished {
+    /// Wait for every one of `names` whose directory `name` is inside.
+    fn wait_for_outer(&self, names: &[String], name: &str) {
+        let inside = std::path::Path::new(name);
+        let outer: Vec<&String> = names
+            .iter()
+            // As paths: two spellings of one directory don't wait for each other.
+            .filter(|other| {
+                let other = std::path::Path::new(other);
+                other != inside && inside.starts_with(other)
+            })
+            .collect();
+        let done = self.names.lock().unwrap();
+        let _done = self
+            .changed
+            .wait_while(done, |done| !outer.iter().all(|o| done.contains(*o)))
+            .unwrap();
+    }
+}
+
+/// Says `name` is over when dropped: a panic must not leave others waiting.
+struct Done<'a> {
+    finished: &'a Finished,
+    name: &'a str,
+}
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut names) = self.finished.names.lock() {
+            names.insert(self.name.to_string());
+        }
+        self.finished.changed.notify_all();
     }
 }
 
@@ -130,6 +173,7 @@ where
         })
         .collect();
 
+    let finished = Finished::default();
     let failed = std::sync::atomic::AtomicUsize::new(0);
     let hints = std::sync::Mutex::new(Vec::new());
     // The bars are drawn on stderr, by threads of their own.
@@ -143,8 +187,11 @@ where
             .map(|(name, pb)| {
                 let failed = &failed;
                 let hints = &hints;
+                let finished = &finished;
                 s.spawn(move || {
                     output::set(style);
+                    let _done = Done { finished, name };
+                    finished.wait_for_outer(names, name);
                     pb.set_message(format!("{:<24} running...", name));
                     let result = op(name);
                     // The line's own indent comes from the result line.
@@ -253,5 +300,44 @@ mod tests {
             "  FAIL  a: fatal: denied\n  FAIL  b: fatal: denied\n  FAIL  c: fatal: other\n\
              hint: load the key\nhint: then retry\n"
         );
+    }
+
+    #[test]
+    fn a_directory_inside_another_waits_for_it() {
+        let names: Vec<String> = ["a/b/c", "a/b", "a", "ab"].map(String::from).to_vec();
+        let order = std::sync::Mutex::new(Vec::new());
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        run_parallel(
+            "",
+            &names,
+            true,
+            |name| {
+                if name != "a/b/c" {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                order.lock().unwrap().push(name.to_string());
+                RepoStatus::Ok(name.to_string())
+            },
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        let mut order = order.into_inner().unwrap();
+        order.retain(|name| name != "ab");
+        assert_eq!(order, ["a", "a/b", "a/b/c"]);
+    }
+
+    #[test]
+    fn two_spellings_of_a_directory_do_not_wait_for_each_other() {
+        let names: Vec<String> = ["d/x", "d//x", "d/./x", "d/x/"].map(String::from).to_vec();
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let done = |name: &str| RepoStatus::Ok(name.to_string());
+            let _ = run_parallel("", &names, true, done, &mut out, &mut err);
+            let _ = tell.send(());
+        });
+        told.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("it ends");
     }
 }

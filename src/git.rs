@@ -1170,7 +1170,7 @@ pub fn is_tree_modified(path: &Path) -> bool {
         })
         // Unreadable: nothing says it is safe to delete.
         .unwrap_or(true);
-    if dirty || has_unpushed_commits(path) || has_stash(path) {
+    if dirty || unfinished(path) || has_unpushed_commits(path) || has_stash(path) {
         return true;
     }
     // What it declares, and what gitscale placed there for it when it is a
@@ -1191,13 +1191,18 @@ pub fn is_tree_modified(path: &Path) -> bool {
 /// Whether the repository at `dir` is in the middle of an operation git
 /// will finish later.
 pub fn mid_operation(dir: &Path) -> bool {
+    unfinished(dir) || git_path(dir, "BISECT_LOG").is_some_and(|p| p.exists())
+}
+
+/// Whether that operation may hold work no status shows, such as what a rebase
+/// set aside to start with. A bisect holds none.
+pub fn unfinished(dir: &Path) -> bool {
     [
         "rebase-merge",
         "rebase-apply",
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
-        "BISECT_LOG",
     ]
     .iter()
     .any(|name| git_path(dir, name).is_some_and(|p| p.exists()))

@@ -580,6 +580,7 @@ fn join_or_leave(
         artefacts: &artefacts,
         verbose: ctx.verbose,
         fetch: true,
+        force: false,
     };
     let targets: Vec<(String, Result<&Slot>)> = if how == How::Dependants {
         let found = dependants(
@@ -624,6 +625,9 @@ fn join_or_leave(
                     .iter()
                     .any(|url| crate::urls::normalize(url) == crate::urls::normalize(&slot.url));
                 let joined = join_one(&config, &config_root, &placer, &branch, slot)?;
+                // Now, not at the next sync: what replaces a directory around
+                // it looks here for work it would lose.
+                crate::ledger::record(&config_root, &[slot.entry()])?;
                 if was_asleep {
                     crate::checkout::mark_woken(&config_root.join(&slot.directory))?;
                 }
@@ -898,7 +902,7 @@ fn join_one(
         .expect("join runs with stores");
     let store = stores.update(&crate::git::remote_url(&entry))?;
     if installed.is_some() {
-        crate::artefact::uninstall(config_root, name)?;
+        crate::artefact::uninstall(config_root, name, false)?;
     }
     if !crate::git::is_checkout(&dest) {
         crate::store::add_worktree(&store, &dest, &from)?;
@@ -2048,6 +2052,15 @@ fn finish(
                 dir
             );
         }
+        if let Some(dir) = work
+            .iter()
+            .find(|dir| crate::git::unfinished(&at.join(dir)))
+        {
+            bail!(
+                "a rebase or a merge is not finished in {}: finish it, or abort it, there",
+                dir
+            );
+        }
         if !work.is_empty() {
             bail!(
                 "uncommitted changes in {}: commit or stash them (git scale stash -u), or \
@@ -2341,6 +2354,7 @@ fn uncommitted_work(
         }
         let planted = resolution.planted_in(&slot.directory);
         let lost = crate::git::may_have_changes(&dest, &planted)
+            || (removing && crate::git::unfinished(&dest))
             || (crate::git::current_branch(&dest).is_none()
                 && crate::git::local_work(&dest, &planted).is_some());
         if lost {
@@ -2351,6 +2365,12 @@ fn uncommitted_work(
                 .iter()
                 .map(|inner| format!("{}/{}", slot.directory, inner)),
         );
+    }
+    if removing {
+        // Those no entry asks for any more, kept for their work, go too.
+        inside.extend(crate::ledger::checkouts(root).into_iter().filter(|dir| {
+            resolution.slot(dir).is_none() && crate::checkout::goes_with_work(root, dir)
+        }));
     }
     (found, inside)
 }

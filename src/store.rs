@@ -497,9 +497,13 @@ pub fn add_worktree(store: &Path, dest: &Path, commit: &str) -> Result<()> {
         fs::remove_dir(dest).with_context(|| format!("cannot remove {}", dest.display()))?;
     }
     let dest_str = dest.to_string_lossy().to_string();
+    // Forced, over the store's record of one that went with the directory
+    // around it. A directory with files in it is refused all the same.
     git_in(
         store,
-        &["worktree", "add", "--quiet", "--detach", &dest_str, commit],
+        &[
+            "worktree", "add", "--quiet", "--force", "--detach", &dest_str, commit,
+        ],
         true,
     )
     .with_context(|| format!("cannot check out {} at {}", dest.display(), commit))?;
