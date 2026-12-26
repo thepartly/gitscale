@@ -327,6 +327,8 @@ paths from the current directory; see [directory arguments](cli.md#directory-arg
 - An entry with `recursive = false` is
   [a root of its own](recursive-dependencies.md#a-root-of-its-own): `join`
   places its dependencies too. When that fails the join stands, with a warning.
+  In the other joined ones, a dependency on what joined becomes a
+  [link to it](recursive-dependencies.md#a-root-of-its-own).
   `leave` and `finish` refuse while one of them holds uncommitted changes on a
   branch, or commits made detached. Uncommitted changes in a detached one, as a
   build makes, do not count.

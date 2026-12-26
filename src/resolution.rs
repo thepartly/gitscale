@@ -333,6 +333,9 @@ pub struct Slot {
     /// The requester whose config pins the topic branch, keeping this slot
     /// at its pin although its remote has the branch.
     pub pinned_by: Option<String>,
+    /// In an own root: the checkout beside it, on the same branch, that this
+    /// one is a link to.
+    pub linked: Option<crate::config::Beside>,
     /// Every request for it is `lazy`: placed because it is on disk, named,
     /// or on the topic.
     pub lazy: bool,
@@ -517,6 +520,50 @@ impl Resolution {
                 })
             })
             .collect()
+    }
+
+    /// In an own root, make each dependency that is on the topic a link to the
+    /// checkout in `beside` that is on the same branch.
+    pub fn link_beside(&mut self, beside: &[crate::config::Beside]) {
+        if beside.is_empty() {
+            return;
+        }
+        let dirs: Vec<String> = self.slots.iter().map(|s| s.directory.clone()).collect();
+        for slot in &mut self.slots {
+            let Some(on) = &slot.topic else {
+                continue;
+            };
+            // What is checked out inside it would go in the other's tree.
+            let holds = dirs
+                .iter()
+                .any(|d| *d != slot.directory && Path::new(d).starts_with(&slot.directory));
+            let url = crate::urls::normalize(&slot.url);
+            let found = beside
+                .iter()
+                .find(|b| b.url == url && b.branch == on.branch)
+                .cloned();
+            match (found, slot.pin()) {
+                // Nor can it be checked out here at a commit only the other
+                // may have.
+                (Some(_), Some(pin)) if holds => {
+                    *slot = slot.off_topic(&pin.revision, &pin.commit);
+                }
+                (found, _) if !holds => slot.linked = found,
+                _ => {}
+            }
+        }
+        // Its own dependencies are placed where it is.
+        let entries = self.entries();
+        let linked: Vec<String> = self
+            .slots
+            .iter()
+            .filter(|s| s.linked.is_some())
+            .map(|s| s.directory.clone())
+            .collect();
+        self.links.retain(|link| {
+            crate::resolve::owning_entry(&link.link_path, &entries)
+                .is_none_or(|owner| !linked.contains(&owner.directory))
+        });
     }
 
     /// The slots on the workspace's topic.
@@ -2022,6 +2069,8 @@ impl<'a> Engine<'a> {
                     })
                 }),
                 pinned_by: state.pinned_by.clone(),
+                // Known by the checkouts beside, after resolution.
+                linked: None,
                 lazy: state
                     .requests
                     .iter()

@@ -154,7 +154,7 @@ pub fn run(
     let resolved = resolution.as_ref().unwrap_or(&empty);
     let here = crate::paths::Here::new(start, &root)?;
     let selected = select(&here, resolved, opts)?;
-    let order = order(resolved, &selected);
+    let order = order(resolved, &root, &selected);
     let total = order.len();
 
     let parallel = match opts.parallel {
@@ -199,7 +199,7 @@ pub fn run(
             run_parallel(
                 &ctx,
                 &order,
-                &deps(resolved, &order),
+                &deps(resolved, &root, &order),
                 parallel,
                 paging,
                 w,
@@ -440,11 +440,23 @@ fn select(here: &crate::paths::Here, resolution: &Resolution, opts: &Options) ->
 }
 
 /// Which slots each slot asks for, by directory: from the requests
-/// resolution recorded.
-fn requests(resolution: &Resolution) -> BTreeMap<String, BTreeSet<String>> {
+/// resolution recorded, and, for an own root, from its config.
+fn requests(resolution: &Resolution, root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut asks: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for slot in &resolution.slots {
         asks.entry(slot.directory.clone()).or_default();
+        if !slot.recursive {
+            let config = crate::promote::working_config(&root.join(&slot.directory));
+            for entry in config.into_iter().flat_map(|config| config.repos) {
+                for wanted in resolution.slots_of(&entry.repo_url) {
+                    if wanted.directory != slot.directory {
+                        asks.entry(slot.directory.clone())
+                            .or_default()
+                            .insert(wanted.directory.clone());
+                    }
+                }
+            }
+        }
         for request in &slot.requests {
             if request.from != "root" {
                 asks.entry(request.from.clone())
@@ -458,8 +470,8 @@ fn requests(resolution: &Resolution) -> BTreeMap<String, BTreeSet<String>> {
 
 /// `selected` in running order: a dependency before the repositories that
 /// ask for it, by path where nothing orders two, the root last.
-fn order(resolution: &Resolution, selected: &[Repo]) -> Vec<Repo> {
-    let asks = requests(resolution);
+fn order(resolution: &Resolution, root: &Path, selected: &[Repo]) -> Vec<Repo> {
+    let asks = requests(resolution, root);
     // Kahn's, taking the first path that is ready each time.
     let mut waiting: BTreeMap<&str, usize> =
         asks.keys().map(|d| (d.as_str(), asks[d].len())).collect();
@@ -518,8 +530,8 @@ fn order(resolution: &Resolution, selected: &[Repo]) -> Vec<Repo> {
 /// For each repository of `order`, the earlier ones it waits for under
 /// `--parallel`: every selected repository it depends on, however
 /// indirectly. The root waits for every other.
-fn deps(resolution: &Resolution, order: &[Repo]) -> Vec<Vec<usize>> {
-    let asks = requests(resolution);
+fn deps(resolution: &Resolution, root: &Path, order: &[Repo]) -> Vec<Vec<usize>> {
+    let asks = requests(resolution, root);
     let index: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -527,7 +539,8 @@ fn deps(resolution: &Resolution, order: &[Repo]) -> Vec<Vec<usize>> {
         .collect();
     order
         .iter()
-        .map(|repo| {
+        .enumerate()
+        .map(|(at, repo)| {
             if repo.name == "." {
                 return (0..order.len()).filter(|i| order[*i].name != ".").collect();
             }
@@ -543,7 +556,11 @@ fn deps(resolution: &Resolution, order: &[Repo]) -> Vec<Vec<usize>> {
                     }
                 }
             }
-            seen.iter().filter_map(|d| index.get(d).copied()).collect()
+            // Two own roots may ask for each other: neither waits for a later one.
+            seen.iter()
+                .filter_map(|d| index.get(d).copied())
+                .filter(|i| *i < at)
+                .collect()
         })
         .collect()
 }

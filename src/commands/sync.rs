@@ -176,7 +176,16 @@ pub fn place(
                 if opts.leave == Some(name) {
                     return RepoStatus::Skip(format!("{} (left where git put it)", name));
                 }
-                if dest.is_symlink() {
+                if let Some((slot, beside)) = resolution
+                    .slot(name)
+                    .and_then(|slot| Some((slot, slot.linked.as_ref()?)))
+                {
+                    return match placer.link(slot, beside, opts.force) {
+                        Ok(message) => RepoStatus::Ok(message),
+                        Err(e) => RepoStatus::Fail(format!("{}: {:#}", name, e)),
+                    };
+                }
+                if dest.is_symlink() && !crate::ledger::is_link(config_root, name) {
                     // A link out of the workspace: whoever put it there owns
                     // that checkout. In an own root, one that leads nowhere is
                     // left from when its root resolved its dependencies.
@@ -184,6 +193,8 @@ pub fn place(
                     if is_outer_link(&dest, config_root) && !left_over {
                         return RepoStatus::Skip(format!("{} (symlink)", name));
                     }
+                }
+                if dest.is_symlink() {
                     if let Err(e) = std::fs::remove_file(&dest) {
                         return RepoStatus::Fail(format!(
                             "{}: failed to remove symlink: {}",
@@ -210,6 +221,16 @@ pub fn place(
 
     keep(create_symlinks(&resolution.links, config_root));
     keep(crate::ledger::record(config_root, &resolution.entries()));
+    for (slot, beside) in resolution
+        .slots
+        .iter()
+        .filter_map(|slot| Some((slot, slot.linked.as_ref()?)))
+    {
+        let dest = config_root.join(&slot.directory);
+        if dest.is_symlink() && dest.canonicalize().ok() == beside.path.canonicalize().ok() {
+            keep(crate::ledger::record_link(config_root, &slot.directory));
+        }
+    }
     if crate::git::is_ci() && !opts.named.is_empty() {
         keep(crate::ledger::record_named_in_job(config_root, opts.named));
     }
@@ -403,6 +424,12 @@ fn relink(
     if names.is_empty() {
         for (dir, kind) in crate::ledger::left_behind(config_root, repos) {
             let stale = config_root.join(&dir);
+            if kind == crate::ledger::Recorded::Link {
+                std::fs::remove_file(&stale)?;
+                crate::ledger::forget(config_root, &dir)?;
+                writeln!(out, "  unlink  {} (no longer needed)", dir)?;
+                continue;
+            }
             let git = kind == crate::ledger::Recorded::Git;
             if git && is_tree_modified(&stale) && !force {
                 skip(

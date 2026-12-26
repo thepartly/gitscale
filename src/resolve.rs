@@ -107,7 +107,14 @@ fn resolve_with(
         .with_prefs(crate::prefer::Prefs::load(config_root)?)
         .with_named(named_here(config_root, named))
         .resolve()?;
-    with_preferences(resolved, config_root)
+    finished(resolved, config_root, &stores)
+}
+
+/// What resolution does not decide: how each checkout arrives here.
+fn finished(resolved: Resolution, config_root: &Path, stores: &GitStores) -> Result<Resolution> {
+    let mut resolution = with_preferences(resolved, config_root)?;
+    resolution.link_beside(stores.beside());
+    Ok(resolution)
 }
 
 /// The lazy repositories to place although nothing else asks for them:
@@ -250,7 +257,7 @@ pub fn workspace_with_naming(
                 // with that store fetched, may resolve. What is still
                 // missing then is the error.
                 if on_miss.next_round() == 0 {
-                    return with_preferences(resolved?, config_root);
+                    return finished(resolved?, config_root, &stores);
                 }
             }
         }
@@ -452,8 +459,8 @@ fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
 }
 
 /// Compute relative path from directory `from` to path `to`.
-/// Both paths are relative to the same root.
-fn relative_path(from: &Path, to: &Path) -> PathBuf {
+/// Both paths are relative to the same root, or absolute.
+pub(crate) fn relative_path(from: &Path, to: &Path) -> PathBuf {
     let from_parts: Vec<Component> = from.components().collect();
     let to_parts: Vec<Component> = to.components().collect();
 

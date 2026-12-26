@@ -426,7 +426,7 @@ git scale sync [GLOBAL] [--force] [DIR...]
 
 | Option | Meaning |
 |---|---|
-| `--force` | Also relink checkouts with work, remove orphan links whose target still resolves, and remove checkouts nothing needs that hold work |
+| `--force` | Also relink checkouts with work, remove orphan links whose target still resolves, and remove checkouts nothing needs, or that a link to a joined library replaces, that hold work — in each [own root](recursive-dependencies.md#a-root-of-its-own) too |
 
 [Placement](stores.md#placement), online: resolve against the remotes, put
 each checkout where resolution says, relink, prune unused images, and run

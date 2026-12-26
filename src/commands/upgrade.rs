@@ -175,10 +175,14 @@ fn promote_topic(
         let state = promote::assess(config_root, &store, slot, &planted, Some(&has_image));
         states.insert(slot.directory.clone(), state);
     }
-    let promoted: BTreeSet<String> = states
+    // A link stays on the topic until the other checkout leaves it: one the
+    // pin already holds is done with here.
+    let settled =
+        |slot: &Slot| slot.linked.is_some() && matches!(states[&slot.directory], State::Unchanged);
+    let promoted: BTreeSet<String> = topic
         .iter()
-        .filter(|(_, s)| s.is_released())
-        .map(|(d, _)| d.clone())
+        .filter(|slot| states[&slot.directory].is_released() || settled(slot))
+        .map(|slot| slot.directory.clone())
         .collect();
     let requests = promote::topic_requests(config, config_root, resolution);
 
@@ -189,6 +193,7 @@ fn promote_topic(
         let said = match state {
             State::Released(tag) if opts.dry_run => format!("would promote → {}", tag),
             State::Released(tag) => format!("promoted → {}", tag),
+            _ if settled(slot) => "nothing the pin does not hold".to_string(),
             _ => state.describe(),
         };
         writeln!(out, "{}  {}", slot.directory, said)?;
@@ -240,8 +245,65 @@ fn promote_topic(
 
     // Before anything changes: a branch that can't be deleted without losing
     // work stops the promotion here.
-    let branches = remote_branches(stores, &leaving)?;
+    let mut branches = remote_branches(stores, &leaving)?;
+    // Another own root on the topic that asks for less would go back to its
+    // old pin with the branch, and pass its checks without the change.
+    let mut kept = Vec::new();
+    for (slot, tag) in &leaving {
+        let mut followers: Vec<String> = Vec::new();
+        let mut stranded: Vec<String> = Vec::new();
+        for (sibling, theirs) in crate::config::siblings_on(config_root, branch) {
+            let mut asks = theirs
+                .repos
+                .iter()
+                .filter(|e| same_repo(e, slot))
+                .peekable();
+            let indirect = asks.peek().is_none();
+            if asks.any(|e| !e.is_override && promote::raises(&e.revision, tag)) {
+                followers.push(sibling.name);
+            } else if slot.linked.as_ref().is_some_and(|library| {
+                crate::ledger::links_to(&sibling.path, &library.path)
+                    && (indirect || !holds(&theirs, slot, tag))
+            }) {
+                stranded.push(sibling.name);
+            }
+        }
+        let there = branches.iter().any(|b| b.dir == slot.directory);
+        if there && !followers.is_empty() {
+            branches.retain(|b| b.dir != slot.directory);
+            kept.push(format!(
+                "  {}: origin/{} stays while {} still {} it: run git upgrade there too, before \
+                 any of them merges",
+                slot.directory,
+                branch,
+                followers.join(", "),
+                if followers.len() == 1 {
+                    "follows"
+                } else {
+                    "follow"
+                },
+            ));
+        } else if there && !stranded.is_empty() {
+            // Nothing in their configs can be raised to this release.
+            kept.push(format!(
+                "  {}: without origin/{}, {} back to the version {} for: {} is not one of its \
+                 upgrades",
+                slot.directory,
+                branch,
+                stranded.join(", ") + if stranded.len() == 1 { " goes" } else { " go" },
+                if stranded.len() == 1 {
+                    "it asks"
+                } else {
+                    "they ask"
+                },
+                tag
+            ));
+        }
+    }
     print_edits(&edits, out)?;
+    for line in &kept {
+        writeln!(out, "{}", line)?;
+    }
     let next = promote::next_to_merge(&requests, &promoted);
     if opts.dry_run {
         for remote in &branches {
@@ -288,6 +350,16 @@ fn promote_topic(
         writeln!(out, "next to merge: {}", next.join(", "))?;
     }
     to_push(config_root, &committed, out)
+}
+
+/// Whether every entry of `config` for `slot`'s repository asks for `tag` or
+/// later in its major, or is held by override.
+fn holds(config: &GitScaleConfig, slot: &Slot, tag: &str) -> bool {
+    config
+        .repos
+        .iter()
+        .filter(|e| same_repo(e, slot))
+        .all(|e| e.is_override || promote::holds(&e.revision, tag))
 }
 
 /// The promoted slots' topic branches still on their remotes. Each must hold
@@ -348,6 +420,16 @@ fn to_push(config_root: &Path, committed: &[PathBuf], out: &mut dyn Write) -> Re
         .collect();
     names.sort_by_key(|n| (n == ".", n.clone()));
     names.dedup();
+    // The outer root's push would also push the library's branch again.
+    if crate::config::is_own_root(config_root) {
+        let upstream = crate::git::query(config_root, &["rev-parse", "--verify", "-q", "@{u}"]);
+        let first = match crate::git::current_branch(config_root) {
+            Some(branch) if upstream.is_none() => format!(" -u origin {}", branch),
+            _ => String::new(),
+        };
+        writeln!(out, "to push: this repository — git push{}", first)?;
+        return Ok(());
+    }
     writeln!(out, "to push: {} — git scale push", names.join(", "))?;
     Ok(())
 }
@@ -376,6 +458,13 @@ fn leave_topic(
     slot: &Slot,
     tag: &str,
 ) -> Result<String> {
+    // The other checkout is not this workspace's to take off its branch.
+    if let Some(beside) = &slot.linked {
+        return Ok(format!(
+            "pinned at {}, and a link to {} until that leaves: git topic leave {} at the root above",
+            tag, beside.name, beside.name
+        ));
+    }
     let Some(topic) = slot.topic.as_ref().filter(|t| t.developed) else {
         return Ok(format!("pinned at {}", tag));
     };
@@ -406,8 +495,10 @@ fn leave_topic(
 /// tree's config is the topic's.
 fn on_its_branch(config_root: &Path, slot: &Slot) -> bool {
     let dest = config_root.join(&slot.directory);
+    // What a linked one asks for is changed where it is checked out.
     slot.topic.as_ref().is_some_and(|t| {
-        crate::git::is_checkout(&dest)
+        slot.linked.is_none()
+            && crate::git::is_checkout(&dest)
             && crate::git::current_branch(&dest).as_deref() == Some(t.branch.as_str())
     })
 }
@@ -510,6 +601,14 @@ fn raise(
                         out,
                         "  {}   held by override in {}; its pin is not changed",
                         requester.directory, CONFIG_FILENAME
+                    )?;
+                    continue;
+                }
+                if let Some(beside) = &requester.linked {
+                    writeln!(
+                        out,
+                        "  {}   {} asks for {}: raise it in {}, at the root above",
+                        label, request.directory, request.revision, beside.name
                     )?;
                     continue;
                 }

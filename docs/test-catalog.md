@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-724 integration tests (316 normal, 241 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
+743 integration tests (321 normal, 255 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [own_root](#own_root) | 7 | 14 | 0 | 0 | 21 |
+| [own_root](#own_root) | 12 | 28 | 0 | 0 | 40 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -558,11 +558,30 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-014 | edge | `edge_014_a_dropped_one_with_work_inside_is_kept` | An own root the root's config drops is kept while a dependency placed in it, which git does not show, has changes. |
 | own_root-015 | edge | `edge_015_the_links_of_a_recursive_one_give_way` | A child that was recursive and no longer is: the links its root planted in it give way to checkouts of its own. |
 | own_root-016 | edge | `edge_016_post_sync_runs_when_only_an_own_root_failed` | An own root whose dependencies cannot be placed fails the outer sync, and the outer root's `post_sync` still runs. |
+| own_root-017 | normal | `normal_017_a_library_joined_beside_is_linked_into_its_dependants` | Joining a library links it into every own root that depends on it, joined before or after it and whatever each pins, so an edit in it shows in all at once. Leaving it puts each back at its own pin. |
+| own_root-018 | normal | `normal_018_an_override_or_another_branch_keeps_the_pin` | `override` keeps a dependency at its pin, and so does an own root on a branch other than the library's. |
+| own_root-019 | edge | `edge_019_a_link_is_not_work_and_goes_with_the_topic` | A link is nobody's work: it stays through `clean`, and `leave` and `finish` pass it by. An own root that leaves the topic loses it. |
+| own_root-020 | edge | `edge_020_changes_in_the_links_place_are_kept` | A checkout with changes in the link's place is kept and named; `--force` replaces it. |
+| own_root-021 | edge | `edge_021_an_unrequired_link_goes_and_its_target_stays` | A dependency taken out of the config while it is a link: the link goes, and what it pointed at stays. |
+| own_root-022 | normal | `normal_022_an_upgrade_leaves_the_joined_library_alone` | `git upgrade` in an own root, once the library it links to is released, raises the pin and leaves the joined checkout on its branch. |
+| own_root-023 | edge | `edge_023_one_that_holds_another_stays_at_its_pin` | A dependency with another placed inside its directory is not linked: that one would go in the joined checkout. It stays at its pin, though the joined one is at a commit only it has. |
 | own_root-030 | edge | `edge_030_a_pin_no_ref_holds_is_not_work` | A dependency placed at a commit no branch or tag has any more holds nobody's work, and stops neither `leave` nor `finish`. |
+| own_root-031 | edge | `edge_031_a_build_in_a_dependency_does_not_stop_finish` | What a build wrote over a dependency does not stop `finish` halfway, though links beside it have to go and it cannot be moved to its pin. |
 | own_root-035 | edge | `edge_035_its_post_sync_does_not_inherit_the_outer_git_dir` | Started by a git hook of the outer root, which exports `GIT_DIR`, the `post_sync` of an own root still acts on its own repository. |
 | own_root-036 | edge | `edge_036_an_own_root_with_work_inside_is_not_replaced` | A commit made on a detached dependency keeps its own root from being replaced by an artefact, or dropped as lazy; so does one a level deeper. |
 | own_root-037 | edge | `edge_037_work_inside_one_made_recursive_stops_finish` | Work placed while a child was an own root still stops `finish` once its entry no longer says so, and the refusal names the way out. |
+| own_root-038 | edge | `edge_038_work_nested_in_the_links_place_is_kept` | Work in a checkout placed inside the one a link would replace, which git does not show there, keeps it: in an own root of its own, or an entry the config no longer has. |
+| own_root-039 | edge | `edge_039_nothing_is_removed_through_a_link` | A dependency once placed inside a directory that is now a link is in the joined checkout's tree: a sync does not follow the link to remove it. |
+| own_root-040 | edge | `edge_040_an_unreadable_checkout_is_not_replaced_by_a_link` | A checkout whose status git cannot read is not taken for one without work. |
+| own_root-041 | normal | `normal_041_the_last_dependants_upgrade_deletes_the_branch` | The library's remote branch outlives the first own root's upgrade while another still builds from it, and goes with the last one's. |
+| own_root-042 | normal | `normal_042_git_runs_in_a_library_before_its_dependants` | A library goes before the own roots that depend on it, whatever their names; two that depend on each other do not wait for ever. |
+| own_root-043 | edge | `edge_043_a_leave_warns_of_a_dependant_it_cannot_read` | When an own root's config does not read as the library leaves, the leave says its dependencies are not placed. |
+| own_root-044 | edge | `edge_044_a_persons_own_link_is_kept` | A link a person put in the place of a dependency is theirs: it stays, and the placement says how to go on. |
 | own_root-049 | edge | `edge_049_an_unreadable_dependency_counts_as_work` | A dependency whose status git cannot read may hold work: it stops `finish`, and keeps a checkout nothing asks for any more. |
+| own_root-050 | edge | `edge_050_another_major_is_named_and_does_not_keep_the_branch` | An own root in another major of the library does not hold its branch: no upgrade of it would let go. It is named as the branch goes. |
+| own_root-051 | edge | `edge_051_another_topics_commits_do_not_keep_a_nested_checkout` | Another topic's commits on a library do not hold a clean checkout of it placed inside the one a link replaces. |
+| own_root-054 | edge | `edge_054_a_nested_clones_other_branches_are_work` | A clone made by hand inside the checkout a link would replace goes with its branches and its stash: work on either keeps it. |
+| own_root-055 | edge | `edge_055_a_higher_major_is_named_too` | An own root in a higher major than the release does not hold it either: it is named as the branch goes. |
 
 ### placement
 

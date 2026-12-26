@@ -28,6 +28,8 @@ const FILE: &str = "checkouts.json";
 pub enum Recorded {
     Git,
     Artefact,
+    /// In an own root: a link to a checkout beside it.
+    Link,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -69,12 +71,21 @@ fn save(config_root: &Path, ledger: &Ledger) -> Result<()> {
 }
 
 /// What is at `directory` now, if it is a checkout gitscale could have made:
-/// a git checkout of its own, or an installed artefact. A symlink is somebody
-/// else's checkout, and never recorded.
+/// a git checkout of its own, an installed artefact, or a link. A link is
+/// recorded only by [`record_link`]: any other is somebody else's. Nothing,
+/// when a link leads there: it is in the tree that points at.
 fn found(config_root: &Path, entry_dir: &str) -> Option<Recorded> {
+    let through_link = Path::new(entry_dir)
+        .ancestors()
+        .skip(1)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .any(|dir| config_root.join(dir).is_symlink());
+    if through_link {
+        return None;
+    }
     let dest = config_root.join(entry_dir);
     if dest.is_symlink() {
-        return None;
+        return Some(Recorded::Link);
     }
     if crate::git::is_checkout(&dest) {
         return Some(Recorded::Git);
@@ -88,7 +99,8 @@ pub fn record(config_root: &Path, entries: &[RepoEntry]) -> Result<()> {
     let before = ledger.checkouts.len();
     let mut changed = false;
     for entry in entries {
-        if let Some(kind) = found(config_root, &entry.directory) {
+        let found = found(config_root, &entry.directory);
+        if let Some(kind) = found.filter(|kind| *kind != Recorded::Link) {
             if ledger.checkouts.insert(entry.directory.clone(), kind) != Some(kind) {
                 changed = true;
             }
@@ -117,7 +129,38 @@ pub fn left_behind(config_root: &Path, entries: &[RepoEntry]) -> Vec<(String, Re
         .collect()
 }
 
-/// Every checkout recorded, in either form.
+/// Checkouts are placed at once, and each link is recorded as it is made.
+static LINKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Record the link gitscale makes at `directory`.
+pub fn record_link(config_root: &Path, directory: &str) -> Result<()> {
+    let _linking = LINKING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ledger = load(config_root);
+    let before = ledger
+        .checkouts
+        .insert(directory.to_string(), Recorded::Link);
+    if before != Some(Recorded::Link) {
+        save(config_root, &ledger)?;
+    }
+    Ok(())
+}
+
+/// Whether the symlink at `directory` is one gitscale made.
+pub fn is_link(config_root: &Path, directory: &str) -> bool {
+    config_root.join(directory).is_symlink()
+        && load(config_root).checkouts.get(directory) == Some(&Recorded::Link)
+}
+
+/// Whether gitscale made a link here to the checkout at `target`.
+pub fn links_to(config_root: &Path, target: &Path) -> bool {
+    let target = target.canonicalize().ok();
+    load(config_root).checkouts.iter().any(|(dir, kind)| {
+        let link = config_root.join(dir);
+        *kind == Recorded::Link && link.is_symlink() && link.canonicalize().ok() == target
+    })
+}
+
+/// Every checkout recorded, in any form.
 pub fn checkouts(config_root: &Path) -> Vec<String> {
     load(config_root).checkouts.into_keys().collect()
 }

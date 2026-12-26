@@ -90,6 +90,8 @@ pub struct GitStores<'a> {
     strict: bool,
     /// Whether a lazy repository's remote is asked for a topic's branch.
     topic_remotes: bool,
+    /// In an own root, the checkouts beside it: where a topic is developed.
+    beside: Vec<crate::config::Beside>,
 }
 
 impl<'a> GitStores<'a> {
@@ -121,7 +123,21 @@ impl<'a> GitStores<'a> {
             remote_topics: Mutex::new(HashMap::new()),
             strict: crate::git::is_ci(),
             topic_remotes: true,
+            beside: if sources.own_root {
+                crate::config::beside(config_root)
+            } else {
+                Vec::new()
+            },
         }
+    }
+
+    pub fn beside(&self) -> &[crate::config::Beside] {
+        &self.beside
+    }
+
+    fn beside_of<'s>(&'s self, url: &str) -> impl Iterator<Item = &'s crate::config::Beside> {
+        let url = crate::urls::normalize(url);
+        self.beside.iter().filter(move |b| b.url == url)
     }
 
     /// Never ask a lazy repository's remote for a topic's branch: see
@@ -417,6 +433,10 @@ impl Repos for GitStores<'_> {
         if let (true, Some(tag)) = (self.is_artefact(url), crate::artefact::image_tag(revision)) {
             return self.image_config(url, tag);
         }
+        // Its commits may be nowhere else yet.
+        if let Some(beside) = self.beside_of(url).find(|b| b.commit == commit) {
+            return Ok(fs::read_to_string(beside.path.join(CONFIG_FILENAME)).ok());
+        }
         let remote = crate::ci::remote_url(url);
         match self.store(url) {
             Store::Repo => {
@@ -526,7 +546,13 @@ impl Repos for GitStores<'_> {
     }
 
     fn local_branch(&self, url: &str, branch: &str) -> Option<String> {
-        if self.sources.own_root || self.store(url) != Store::Repo {
+        if self.sources.own_root {
+            return self
+                .beside_of(url)
+                .find(|b| b.branch == branch)
+                .map(|b| b.commit.clone());
+        }
+        if self.store(url) != Store::Repo {
             return None;
         }
         let path = self.repo_path(url);
@@ -537,7 +563,12 @@ impl Repos for GitStores<'_> {
     }
 
     fn local_topic(&self, url: &str, topic: &str) -> bool {
-        if self.sources.own_root || self.store(url) != Store::Repo {
+        if self.sources.own_root {
+            return self
+                .beside_of(url)
+                .any(|b| crate::topic::unversioned(&b.branch) == topic);
+        }
+        if self.store(url) != Store::Repo {
             return false;
         }
         let path = self.repo_path(url);
@@ -869,7 +900,9 @@ impl Checkouts for WorkspaceCheckouts {
     }
 
     fn present(&self, directory: &str) -> bool {
+        // A link here comes and goes with the checkout it leads to.
         self.root.join(directory).symlink_metadata().is_ok()
+            && !crate::ledger::is_link(&self.root, directory)
     }
 
     fn present_major(&self, parent: &str, name: &str) -> bool {

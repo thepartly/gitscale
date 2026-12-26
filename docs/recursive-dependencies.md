@@ -352,8 +352,28 @@ different versions:
   below it. See [finding the workspace](cli.md#finding-the-workspace).
 - **On a topic**, a dependency follows its remote's branch of the same name as
   the own root's, detached and read-only as in CI, and returns to its pin when
-  the remote's branch is deleted. To change a library, join it at the outer
-  root.
+  the remote's branch is deleted.
+- **To change a library** its dependants use, join it at the outer root too.
+  In every own root on the same branch, its checkout then becomes a link to the
+  joined one, whatever each pins, so an edit shows in all of them before it is
+  committed. Join it as an entry of the outer root's own config: one placed
+  there only because another repository asks for it is not linked.
+  - Its own dependencies are the ones placed in the joined checkout, at the
+    versions that pins, not the ones the own root would have chosen.
+  - Of two majors of it in one own root, only the one on the branch is a link.
+  - `git topic leave` puts the pins back.
+  - `override = true` on an entry keeps that own root at its pin. So does
+    another dependency placed inside this one's directory.
+  - `git upgrade` in an own root raises its pin once the library is released,
+    and leaves the joined checkout alone. The library's branch is deleted on
+    its remote by the last own root whose pin the release raises. While the
+    library is joined, one that uses it in another major, or only through
+    another repository, is named: without the branch it goes back to the version
+    it asks for. Then `git push` there, and `git topic leave` the library:
+    `git scale push` would push its branch again.
+  - A checkout with work of its own in the link's place is kept, and fails the
+    placement; `git scale sync --force` replaces it, and what it held is lost.
+    Files git ignores go with any checkout a link replaces.
 - **Its stores** are in its own store, shared by every worktree of the outer
   root.
 
