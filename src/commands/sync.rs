@@ -49,6 +49,14 @@ pub fn run(
     err: &mut dyn Write,
 ) -> Result<()> {
     let (config, config_root) = crate::config::load_workspace(start)?;
+    if !config_root.join(crate::config::CONFIG_FILENAME).is_file() {
+        writeln!(
+            out,
+            "Nothing to sync: {} declares no dependencies.",
+            crate::paths::Here::new(start, &config_root)?.show(&config_root)
+        )?;
+        return Ok(());
+    }
     let mut named = Vec::new();
     let mut woken = Vec::new();
     if !dirs.is_empty() {
@@ -125,7 +133,9 @@ pub fn place(
         stores.tidy(config_root);
     }
     // Branched from a topic a moment ago: the children come along.
-    if let crate::topic::Root::Topic(branch) = crate::topic::root(config, config_root, true) {
+    // An own root's are detached, and follow its branch by themselves.
+    let topic = crate::topic::root(config, config_root, true);
+    if let (false, crate::topic::Root::Topic(branch)) = (sources.own_root, topic) {
         if let Some(from) = crate::topic::branched_from(config_root, &branch) {
             for carried in crate::checkout::carry(&sources, config_root, &from, &branch) {
                 writeln!(out, "  carry  {} → {}", carried, branch)?;
@@ -168,8 +178,10 @@ pub fn place(
                 }
                 if dest.is_symlink() {
                     // A link out of the workspace: whoever put it there owns
-                    // that checkout.
-                    if is_outer_link(&dest, config_root) {
+                    // that checkout. In an own root, one that leads nowhere is
+                    // left from when its root resolved its dependencies.
+                    let left_over = sources.own_root && !dest.exists();
+                    if is_outer_link(&dest, config_root) && !left_over {
                         return RepoStatus::Skip(format!("{} (symlink)", name));
                     }
                     if let Err(e) = std::fs::remove_file(&dest) {
@@ -231,6 +243,45 @@ pub fn place(
         ));
     }
 
+    // The dependencies of each own root somebody works in. A hook in a child
+    // moved nothing any of them asks for.
+    let mut failed_inside: Option<anyhow::Error> = None;
+    if opts.leave.is_none() {
+        for entry in &selected {
+            let dest = config_root.join(&entry.directory);
+            if entry.recursive
+                || dest.is_symlink()
+                || !crate::git::is_checkout(&dest)
+                || !in_use(&dest)
+            {
+                continue;
+            }
+            let placed = place_own_root(
+                &dest,
+                &entry.directory,
+                opts.network,
+                opts.force,
+                verbose,
+                no_cache,
+                interactive,
+                out,
+                err,
+            );
+            if let Err(e) = placed {
+                let what = format!("{}: its dependencies", entry.directory);
+                // Nobody works in a detached one, so what a build left in it
+                // stops nothing.
+                if crate::git::current_branch(&dest).is_none() {
+                    writeln!(err, "warning: {}: {:#}", what, e)?;
+                } else if e.is::<crate::Reported>() {
+                    failed_inside.get_or_insert(anyhow::anyhow!("{}: not placed", what));
+                } else {
+                    failed_inside.get_or_insert(anyhow::anyhow!("{}: {:#}", what, e));
+                }
+            }
+        }
+    }
+
     // Images nothing has used for a while, at most once a day: a stat when
     // there is nothing to do.
     if let Some(stores) = &sources.stores {
@@ -252,7 +303,57 @@ pub fn place(
     if let Some(e) = failed {
         return Err(e);
     }
-    hooks::run_post_sync(&config.hooks, config_root, verbose, out)
+    // This one was, whatever happened inside an own root.
+    hooks::run_post_sync(&config.hooks, config_root, verbose, out)?;
+    failed_inside.map_or(Ok(()), Err)
+}
+
+/// Whether an own root's dependencies are kept placed: it is on a branch, or
+/// has some already.
+pub fn in_use(dest: &Path) -> bool {
+    crate::git::current_branch(dest).is_some() || !crate::ledger::checkouts(dest).is_empty()
+}
+
+/// Place the dependencies the child at `dest` declares, as a sync typed in it
+/// does — `post_sync` included — when it is an own root: one its root declares
+/// `recursive = false`. `name` is what to call it.
+#[allow(clippy::too_many_arguments)]
+pub fn place_own_root(
+    dest: &Path,
+    name: &str,
+    network: Network,
+    force: bool,
+    verbose: bool,
+    no_cache: bool,
+    interactive: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
+    let path = dest.join(crate::config::CONFIG_FILENAME);
+    if !path.is_file() || !crate::config::is_own_root(dest) {
+        return Ok(());
+    }
+    let config = crate::config::load_config(&path)?;
+    if config.repos.is_empty() && crate::ledger::checkouts(dest).is_empty() {
+        return hooks::run_post_sync(&config.hooks, dest, verbose, out);
+    }
+    place(
+        &config,
+        dest,
+        &Placement {
+            dirs: &[],
+            network,
+            force,
+            leave: None,
+            heading: &format!("Placing the dependencies of {}...", name),
+            named: &[],
+        },
+        verbose,
+        no_cache,
+        interactive,
+        out,
+        err,
+    )
 }
 
 /// Restore dedup links a real checkout replaced, remove checkouts nothing

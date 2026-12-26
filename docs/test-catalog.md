@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-703 integration tests (309 normal, 227 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
+724 integration tests (316 normal, 241 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,6 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
+| [own_root](#own_root) | 7 | 14 | 0 | 0 | 21 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -392,7 +393,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | hook-044 | perf | `perf_044_a_hooked_clone_places_the_workspace_exactly_once` | One clone places the workspace once. The placement it starts checks out every declared repository with git, which fires the same global hook in each — and each carries a `.gitscale.toml` here, so only the recursion guard stops that from recursing. |
 | hook-045 | normal | `normal_045_a_git_pull_in_a_child_places_its_siblings_fetching_on_miss` | A pull in a child that changes what it asks for places its siblings — fetching the tag their store lacks — and leaves the child where the pull put it. |
 | hook-046 | normal | `normal_046_a_child_switched_to_its_topic_is_writable_and_elsewhere_warned` | Switched with plain git to its slot's topic branch, a child is made writable, as `git topic join` makes it; switched anywhere else it stays, with a warning that the next placement moves it back. |
-| hook-047 | edge | `edge_047_a_child_without_a_config_or_not_recursive_places_the_workspace` | A child with no config of its own, and one the root declares with `recursive = false`, place the workspace like any other. |
+| hook-047 | edge | `edge_047_a_child_without_a_config_places_the_workspace` | A child with no config of its own places the workspace like any other. |
 | hook-048 | edge | `edge_048_nothing_happens_mid_rebase_or_at_a_bisect_step` | In the middle of a rebase, a merge or a bisect, the child is not where it will end: the hook does nothing. |
 | hook-049 | normal | `normal_049_the_allowlist_is_matched_on_the_roots_remote` | The allowlist is matched against the workspace root's remote — whose `post_sync` runs — not the child's. |
 | hook-050 | normal | `normal_050_the_installed_shim_fires_in_a_child` | End to end: the installed shim recognises a child by its common dir and hands it to `hook run --child`, so `git switch` to the topic in a child makes it writable. |
@@ -536,6 +537,32 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | output-003 | normal | `normal_003_color_always_colours_piped_output` | `--color always` colours piped output, icons included. |
 | output-004 | normal | `normal_004_no_color_dumb_terminals_and_never_turn_colour_off` | On a terminal, `NO_COLOR`, `TERM=dumb` and `--color never` each turn colour and icons off; with none of them they are on. |
 | output-005 | normal | `normal_005_git_colours_exactly_when_gitscale_does` | Git is told `color.ui=always` exactly when GitScale colours its own output, so the two agree. |
+
+### own_root
+
+| ID | Kind | Test | What it holds |
+|---|---|---|---|
+| own_root-001 | normal | `normal_001_joining_places_its_dependencies_at_its_own_pins` | Joining an own root places what it declares, at its own pins: two that pin one library at different versions each get their own. |
+| own_root-002 | normal | `normal_002_inside_one_ls_sync_and_require_are_its_own` | Inside an own root, the commands about dependencies are about its own. |
+| own_root-003 | normal | `normal_003_topic_and_git_commands_act_on_the_outer_root` | Topic commands and forwarded git commands are the outer root's, from inside an own root and from inside one of its dependencies. |
+| own_root-004 | normal | `normal_004_an_outer_sync_places_those_in_use_only` | A sync at the outer root places the dependencies of each own root on a branch, or that has some, and none for one that is only checked out. |
+| own_root-005 | normal | `normal_005_a_dependency_follows_the_remotes_branch_detached` | A dependency follows the remote's branch of the same name as its own root's, detached as in CI, and goes back to its pin with that branch. |
+| own_root-006 | normal | `normal_006_a_hook_places_its_own_root_alone` | A hook in an own root places it alone, whichever way it is called: its siblings stay, and so does the branch it was switched to. |
+| own_root-007 | edge | `edge_007_its_dependencies_stay_out_of_status_and_clean` | After an outer sync an own root's working tree is clean, and an outer clean keeps what it placed for itself. |
+| own_root-008 | edge | `edge_008_work_in_a_dependency_is_kept` | `leave` and `finish` ignore what a build wrote over a detached dependency, and refuse uncommitted changes in one that is on a branch. |
+| own_root-009 | edge | `edge_009_a_join_stands_without_the_dependencies` | A joined own root without a config, or one whose dependencies cannot be placed, is joined all the same. |
+| own_root-010 | edge | `edge_010_one_without_a_config_declares_nothing` | Without a config there is nothing to place, and nothing outside it is touched: a sync says so, and a hook is silent. |
+| own_root-011 | normal | `normal_011_its_post_sync_runs_in_it` | The `post_sync` of an own root runs in it, when its dependencies are placed. |
+| own_root-012 | edge | `edge_012_each_worktree_of_the_outer_root_has_its_own_dependencies` | Two worktrees of the outer root have a checkout of the own root each, on branches of their own, with dependencies of their own. |
+| own_root-013 | edge | `edge_013_commits_in_a_dependency_are_kept` | A commit made on a detached dependency, which no branch holds, stops `leave` and `finish`; so does one in a clone made by hand in its place. |
+| own_root-014 | edge | `edge_014_a_dropped_one_with_work_inside_is_kept` | An own root the root's config drops is kept while a dependency placed in it, which git does not show, has changes. |
+| own_root-015 | edge | `edge_015_the_links_of_a_recursive_one_give_way` | A child that was recursive and no longer is: the links its root planted in it give way to checkouts of its own. |
+| own_root-016 | edge | `edge_016_post_sync_runs_when_only_an_own_root_failed` | An own root whose dependencies cannot be placed fails the outer sync, and the outer root's `post_sync` still runs. |
+| own_root-030 | edge | `edge_030_a_pin_no_ref_holds_is_not_work` | A dependency placed at a commit no branch or tag has any more holds nobody's work, and stops neither `leave` nor `finish`. |
+| own_root-035 | edge | `edge_035_its_post_sync_does_not_inherit_the_outer_git_dir` | Started by a git hook of the outer root, which exports `GIT_DIR`, the `post_sync` of an own root still acts on its own repository. |
+| own_root-036 | edge | `edge_036_an_own_root_with_work_inside_is_not_replaced` | A commit made on a detached dependency keeps its own root from being replaced by an artefact, or dropped as lazy; so does one a level deeper. |
+| own_root-037 | edge | `edge_037_work_inside_one_made_recursive_stops_finish` | Work placed while a child was an own root still stops `finish` once its entry no longer says so, and the refusal names the way out. |
+| own_root-049 | edge | `edge_049_an_unreadable_dependency_counts_as_work` | A dependency whose status git cannot read may hold work: it stops `finish`, and keeps a checkout nothing asks for any more. |
 
 ### placement
 

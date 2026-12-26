@@ -106,8 +106,13 @@ Every command, typed or run by a hook, starts by finding the workspace root:
 2. If that repository is a **child** — a checkout GitScale made, whose git
    common dir is one of a root's stores, `<root common dir>/gitscale/repos/<name>.git`
    — keep walking up to the repository whose common dir is that root's. That
-   is the workspace root. A child is never a workspace: a command typed inside
-   one acts on the whole workspace.
+   is the workspace root: a command typed inside a child acts on the whole
+   workspace.
+   - A child the root declares `recursive = false` is
+     [a root of its own](recursive-dependencies.md#a-root-of-its-own): the walk
+     stops at it, with a `.gitscale.toml` or, outside CI, without. `git topic` and
+     [forwarded git commands](#git-commands-git-scale-git-command) go on past
+     it, to the root that is nobody's child.
 3. A repository inside the workspace that is not a child — a clone made by
    hand — is a workspace of its own when it has a `.gitscale.toml`.
 4. No root found: `not inside a GitScale workspace`, exit 1.

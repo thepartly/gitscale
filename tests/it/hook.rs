@@ -1761,34 +1761,22 @@ fn normal_046_a_child_switched_to_its_topic_is_writable_and_elsewhere_warned() {
     );
 }
 
-/// A child with no config of its own, and one the root declares with
-/// `recursive = false`, place the workspace like any other.
+/// A child with no config of its own places the workspace like any other.
 #[test]
-fn edge_047_a_child_without_a_config_or_not_recursive_places_the_workspace() {
+fn edge_047_a_child_without_a_config_places_the_workspace() {
     use support::worktrees::ok;
-    for (name, extra) in [("hook_child_plain", ""), ("hook_child_not_recursive", "")] {
-        let env = TestEnv::new(name);
-        let (ws, _, _) = child_hook_workspace(&env, extra);
-        if name == "hook_child_not_recursive" {
-            let config = std::fs::read_to_string(ws.join(".gitscale.toml"))
-                .unwrap()
-                .replace(
-                    "revision = \"v1.0.0\" }",
-                    "revision = \"v1.0.0\", recursive = false }",
-                );
-            std::fs::write(ws.join(".gitscale.toml"), config).unwrap();
-        }
-        let d = ws.join("imports/d");
-        assert!(!d.join(".gitscale.toml").exists());
-        let out = child_hook(&d, "post-checkout", "*");
-        ok(&out);
-        assert!(
-            out.stdout.contains("imports/d (left where git put it)"),
-            "{}",
-            out.stdout
-        );
-        assert!(out.stdout.contains("ok    imports/b"), "{}", out.stdout);
-    }
+    let env = TestEnv::new("hook_child_plain");
+    let (ws, _, _) = child_hook_workspace(&env, "");
+    let d = ws.join("imports/d");
+    assert!(!d.join(".gitscale.toml").exists());
+    let out = child_hook(&d, "post-checkout", "*");
+    ok(&out);
+    assert!(
+        out.stdout.contains("imports/d (left where git put it)"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("ok    imports/b"), "{}", out.stdout);
 }
 
 /// In the middle of a rebase, a merge or a bisect, the child is not where it

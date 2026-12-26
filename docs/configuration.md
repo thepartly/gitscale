@@ -86,7 +86,7 @@ the config.
 |---|---|---|---|
 | `url` | string | **required** | Repository URL: HTTPS, SSH (`git@host:owner/repo.git` or `ssh://git@host/owner/repo.git`), or a local path |
 | `revision` | string | `""` | Branch, tag or full commit SHA (40 or 64 hex digits). A minimum: [resolution](recursive-dependencies.md#how-a-revision-is-chosen) may raise it to what a dependency asks for. Empty asks for nothing, leaving it to the dependencies — or, when nobody asks, the remote's default branch. See [pinning a revision](dependencies.md#pinning-a-revision) |
-| `recursive` | bool | `true` | Read this repository's own `.gitscale.toml`: resolve its transitive dependencies, and clean it by its own `[clean]` rules. With `false`, that config is not read at all, and [`clean`](clean.md#per-repo-clean) cleans the repository without its keep-list |
+| `recursive` | bool | `true` | Read this repository's own `.gitscale.toml`: resolve its transitive dependencies, and clean it by its own `[clean]` rules. With `false`, it has no part in this workspace: the repository is [a root of its own](recursive-dependencies.md#a-root-of-its-own), and [`clean`](clean.md#per-repo-clean) cleans it without its keep-list |
 | `override` | bool | `false` | Exactly this revision, and nothing higher: wins over every request from a repository below this one, and must agree with the rest. Needs a `revision`. See [overrides](recursive-dependencies.md#overrides) |
 | `singleton` | bool | unset | `true`: this repository may be checked out only once, whatever majors are asked for. `false`: relaxes a `true` from repositories below this one. See [singleton](recursive-dependencies.md#singleton) |
 | `lazy` | bool | `false` | Checked out only once it is named — `git scale sync DIR` or `git topic join DIR` — or the topic has a branch of it, and kept from then on while it is on disk. A request from any other repository that is not lazy makes it an ordinary entry. A workspace's `git scale prefer --eager` overrides it, and `--lazy` makes an entry of the root's lazy, never one another repository needs. See [only when needed](dependencies.md#only-when-needed-lazy) |
@@ -288,7 +288,8 @@ When a checked-out repository carries its own `.gitscale.toml` and the entry is
 Everything else in a nested config — `[resolve]`, `[registries]`, `[artefact]`,
 `[topic]`, `[hooks]`, `[forward]` — is not even parsed by the parent, so
 nothing in those tables can break it. It belongs to that repository when it is
-cloned as a workspace root of its own.
+cloned as a workspace root of its own, or is
+[a root of its own](recursive-dependencies.md#a-root-of-its-own) in this one.
 
 ## Values GitScale refuses to pass to git
 

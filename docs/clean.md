@@ -147,10 +147,12 @@ sub-repository changes.
 Reading a sub-repository's `[clean]` is gated on its `recursive` flag, like every
 other nested-config read. A `recursive = false` checkout is still cleaned, by the
 command line's `-e` patterns alone: its keep-list is part of a config
-GitScale was told not to read. Its own dependencies need no protecting from
-that — GitScale plants nothing inside such a checkout, and a clone somebody made
-there is a [nested repository](#nested-repositories-gitscale-does-not-manage),
-which is reported rather than deleted.
+the root was told not to read. The dependencies it placed as
+[a root of its own](recursive-dependencies.md#a-root-of-its-own) are kept, and a
+clone somebody made there is a
+[nested repository](#nested-repositories-gitscale-does-not-manage), which is
+reported rather than deleted. `git scale clean` typed inside it reads its
+keep-list.
 
 A sub-repository's config that exists but does not parse is an error rather
 than an empty keep-list — treating an unreadable file as "keep nothing" would

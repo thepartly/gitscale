@@ -43,6 +43,7 @@ pub fn update(
     let sources = crate::store::Sources {
         stores: None,
         cache: Some(cache.clone()),
+        own_root: false,
     };
     let artefacts = crate::artefact::Artefacts::new(&config, &config_root, sources.images());
     let resolution = crate::resolve::workspace(

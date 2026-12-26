@@ -1203,7 +1203,8 @@ fn dispatch(
     if PLACING.contains(&hook) && !ours && !file_checkout {
         if let Some(top) = &site.top {
             // A child — a checkout gitscale made, whose common dir is one of
-            // a root's stores — places the workspace it belongs to. Anything
+            // a root's stores — places the workspace it belongs to, or, when it
+            // is a root of its own, itself: `place` tells. Anything
             // else opts in with a config at its own top: deliberately not the
             // usual upward search, or an unrelated repository cloned inside a
             // workspace would place the whole thing.
@@ -1266,6 +1267,20 @@ fn place(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<()> {
+    // A hook in an own root is as in a clone of it: its own dependencies are
+    // placed, and nothing around it.
+    let own_root = root
+        .or(child)
+        .is_some_and(crate::config::is_own_root)
+        .then(|| root.or(child))
+        .flatten();
+    if own_root.is_some_and(mid_operation) {
+        return Ok(());
+    }
+    let (root, child) = match own_root {
+        Some(dir) => (Some(dir), None),
+        None => (root, child),
+    };
     let (repo, leave) = match child {
         Some(child) => {
             let child = child
@@ -1407,6 +1422,20 @@ fn settle_child(
     let sources = crate::store::Sources::new(root, no_cache)?;
     let resolution = crate::resolve::workspace(config, root, false, &sources, None, false)?;
     let wanted = resolution.slot(dir).and_then(|s| s.branch.clone());
+    if sources.own_root {
+        let message = format!(
+            "{} is on {}; the next placement detaches it again. To change it, join its repository \
+             at the root above",
+            dir, branch
+        );
+        let color = crate::output::stderr();
+        writeln!(
+            err,
+            "{}",
+            crate::output::paint(color, crate::output::YELLOW, &message)
+        )?;
+        return Ok(());
+    }
     if wanted.as_deref() == Some(branch.as_str()) {
         crate::git::restore_writable(&dest)?;
         return Ok(());

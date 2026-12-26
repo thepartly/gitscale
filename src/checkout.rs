@@ -83,6 +83,7 @@ impl Placer<'_> {
             crate::artefact::uninstall(self.config_root, name)?;
         }
         let target = match &slot.topic {
+            Some(topic) if self.sources.own_root => Target::Detached(topic.commit.clone()),
             Some(topic) => Target::Branch {
                 name: topic.branch.clone(),
                 commit: topic.commit.clone(),
@@ -90,7 +91,13 @@ impl Placer<'_> {
             },
             None => Target::Detached(commit),
         };
-        self.place_source(&entry, &target)
+        let placed = self.place_source(&entry, &target)?;
+        // A branch or a tag that has it may go from the remote, and the commit
+        // would then pass for somebody's work.
+        if let (true, Target::Detached(commit)) = (self.sources.own_root, &target) {
+            crate::git::mark_placed(&self.config_root.join(name), commit)?;
+        }
+        Ok(placed)
     }
 
     /// The image of the release — or the build — resolution chose, in place
@@ -126,7 +133,7 @@ impl Placer<'_> {
     /// left the topic — taken away so the image can go in its place. Refused
     /// while it holds work.
     fn remove_source(&self, entry: &RepoEntry, dest: &Path) -> Result<()> {
-        if let Some(work) = crate::git::local_work(dest, &[]) {
+        if let Some(work) = work_to_lose(dest, &[]) {
             bail!(
                 "not replaced by its artefact: {}; commit and push it, or discard it, then pull \
                  again",
@@ -525,6 +532,56 @@ pub fn stop_branch(
     Ok(())
 }
 
+/// What deleting the checkout at `dest` would lose, or `None`: its own
+/// changes, other than the `planted` links, or commits, and those of what is
+/// placed in it, which git does not show.
+fn work_to_lose(dest: &Path, planted: &[String]) -> Option<String> {
+    // A status git cannot read says nothing is safe to delete.
+    if crate::git::porcelain(dest).is_none() {
+        return Some("its git status cannot be read".to_string());
+    }
+    crate::git::local_work(dest, planted).or_else(|| {
+        work_inside(dest)
+            .first()
+            .map(|inner| format!("work not pushed in {}", inner))
+    })
+}
+
+/// Whether the checkout at `dest` is a worktree of a store, which keeps its
+/// branches and its stash when it goes; a clone's go with it.
+fn in_store(dest: &Path) -> bool {
+    crate::git::common_dir(dest)
+        .map(|common| common.canonicalize().unwrap_or(common))
+        .is_some_and(|common| crate::config::child_of(&common).is_some())
+}
+
+/// The dependencies placed in the checkout at `dest` that hold work deleting
+/// them would lose, relative to it: commits made on a detached one,
+/// uncommitted changes on a branch — whose commits stay in the store — and
+/// anything of a clone's. What a build wrote over a detached one is nobody's
+/// work. Asked of its own record, so one that was an own root when they were
+/// placed, and no longer is, still counts.
+pub fn work_inside(dest: &Path) -> Vec<String> {
+    crate::ledger::git_checkouts(dest)
+        .into_iter()
+        .filter(|dir| {
+            let inner = dest.join(dir);
+            if !crate::git::is_checkout(&inner) || inner.is_symlink() {
+                return false;
+            }
+            if !in_store(&inner) {
+                return crate::git::is_tree_modified(&inner);
+            }
+            let lost = if crate::git::current_branch(&inner).is_some() {
+                crate::git::may_have_changes(&inner, &[])
+            } else {
+                crate::git::porcelain(&inner).is_none() || crate::git::unpushed(&inner) > 0
+            };
+            lost || !work_inside(&inner).is_empty()
+        })
+        .collect()
+}
+
 /// Where a checkout's own git directory records that it joined a topic from
 /// nothing: a lazy repository `git topic join` placed. It goes with the
 /// checkout.
@@ -577,11 +634,7 @@ pub fn drop_lazy(
         crate::ledger::forget(config_root, directory)?;
         return Ok(Dropped::Removed);
     }
-    // A status git cannot read says nothing is safe to delete.
-    if crate::git::porcelain(&dest).is_none() {
-        return Ok(Dropped::Kept("its git status cannot be read".to_string()));
-    }
-    if let Some(work) = crate::git::local_work(&dest, planted) {
+    if let Some(work) = work_to_lose(&dest, planted) {
         return Ok(Dropped::Kept(work));
     }
     crate::git::restore_writable(&dest)?;

@@ -286,6 +286,11 @@ pub struct Sources {
     pub stores: Option<Stores>,
     /// The CI cache: `None` outside CI, and with `--no-cache`.
     pub cache: Option<crate::cache::Cache>,
+    /// The root is itself a child of another: see
+    /// [`crate::config::find_root`]. Topics are developed in the outer root's
+    /// checkouts, so here a dependency follows a topic as in CI: at the
+    /// remote's branch, detached and read-only.
+    pub own_root: bool,
 }
 
 impl Sources {
@@ -298,6 +303,9 @@ impl Sources {
                 Some(Stores::open(config_root)?)
             },
             cache: crate::cache::Cache::for_ci(no_cache),
+            own_root: !ci
+                && crate::git::common_dir(config_root)
+                    .is_some_and(|common| crate::config::child_of(&common).is_some()),
         })
     }
 

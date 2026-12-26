@@ -117,6 +117,11 @@ pub fn left_behind(config_root: &Path, entries: &[RepoEntry]) -> Vec<(String, Re
         .collect()
 }
 
+/// Every checkout recorded, in either form.
+pub fn checkouts(config_root: &Path) -> Vec<String> {
+    load(config_root).checkouts.into_keys().collect()
+}
+
 /// Every git checkout recorded, whether or not it is still wanted.
 pub fn git_checkouts(config_root: &Path) -> Vec<String> {
     load(config_root)

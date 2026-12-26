@@ -300,13 +300,18 @@ fn plan(
 
         let mut excludes = vec![ALWAYS_KEEP.to_string()];
         excludes.extend(cli_excludes.iter().cloned());
-        // `recursive = false` means its config is not gitscale's to read, keep-
+        // `recursive = false` means its config is not this root's to read, keep-
         // list included, so the repo is cleaned by the command line's patterns
-        // alone. Its own nested dependencies are safe without that config:
-        // gitscale never planted any, and a clone someone made there is a
-        // nested repository, which `clean` reports rather than deletes.
+        // alone. It is a root of its own, though: what it placed for itself it
+        // recorded, and stays.
         if entry.recursive {
             excludes.extend(own_excludes(entry, &dir)?);
+        } else {
+            excludes.extend(
+                crate::ledger::checkouts(&dir)
+                    .iter()
+                    .map(|inner| format!("/{}", inner)),
+            );
         }
         // A repo declared inside this one is a checkout in its own right, and
         // cleaning is not how it gets removed.

@@ -207,7 +207,7 @@ impl Repo {
                 common: dot_git,
             });
         }
-        let (config, root) = crate::config::load_workspace(ctx.start)?;
+        let (config, root) = crate::config::load_outer_workspace(ctx.start)?;
         let common = crate::git::common_dir(&root)
             .ok_or_else(|| anyhow::anyhow!("{} is not in a git repository", root.display()))?;
         let bare = is_bare(&root);
@@ -438,7 +438,7 @@ fn offline_age(ctx: &Ctx, repos: &[PathBuf], command: &str, out: &mut dyn Write)
 /// and exit 1, off a topic. Offline. A person at a terminal is told where
 /// they are instead, on stderr: stdout stays what `$(git topic)` reads.
 fn print(ctx: &Ctx, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
-    let (config, root) = crate::config::load_workspace(ctx.start)?;
+    let (config, root) = crate::config::load_outer_workspace(ctx.start)?;
     let mut no_topic = |why: &str| -> Result<()> {
         if ctx.interactive {
             writeln!(err, "{}", why)?;
@@ -504,7 +504,7 @@ fn join_or_leave(
 ) -> Result<()> {
     let leave = how == How::Leave;
     let verb = if leave { "leave" } else { "join" };
-    let (config, config_root) = crate::config::load_workspace(ctx.start)?;
+    let (config, config_root) = crate::config::load_outer_workspace(ctx.start)?;
     let here = Here::new(ctx.start, &config_root)?;
     let sources = Sources::new(&config_root, ctx.no_cache)?;
     if dirs.is_empty() && how != How::Dependants {
@@ -605,7 +605,13 @@ fn join_or_leave(
     let color = crate::output::stderr();
     let mut failed = 0;
     let mut placed = 0;
+    let mut own_roots: Vec<String> = Vec::new();
     for (dir, slot) in targets {
+        if let Ok(slot) = &slot {
+            if !slot.recursive {
+                own_roots.push(slot.directory.clone());
+            }
+        }
         let done = slot.and_then(|slot| {
             if leave {
                 leave_one(&config_root, &resolution, &placer, slot)
@@ -637,6 +643,35 @@ fn join_or_leave(
                     )
                 )?;
             }
+        }
+    }
+    // Joined to be worked in: an own root gets its dependencies too. The join
+    // stands without them.
+    for dir in own_roots {
+        let dest = config_root.join(&dir);
+        // One that left goes back to its pins, when it has any placed.
+        if !crate::git::is_checkout(&dest) || !crate::commands::sync::in_use(&dest) {
+            continue;
+        }
+        if let Err(e) = crate::commands::sync::place_own_root(
+            &dest,
+            &dir,
+            Network::Scoped,
+            false,
+            ctx.verbose,
+            ctx.no_cache,
+            ctx.interactive,
+            out,
+            err,
+        ) {
+            writeln!(
+                err,
+                "warning: the dependencies of {} are not placed: {:#}; try again with git scale \
+                 sync in {}",
+                dir,
+                e,
+                here.show(&dest)
+            )?;
         }
     }
     if failed > 0 {
@@ -857,6 +892,15 @@ fn leave_one(
                 .ok_or_else(|| anyhow::anyhow!("{} has no pin to go back to", name))?,
         ),
     };
+    if let Some(inner) = crate::checkout::work_inside(&dest).first() {
+        bail!(
+            "{} stays on {}: {} has work that is not pushed; push it from a branch, or discard \
+             it, first",
+            name,
+            on.branch,
+            Path::new(name).join(inner).display()
+        );
+    }
     let planted = resolution.planted_in(name);
     crate::checkout::stop_branch(&dest, &on.branch, &pin, &planted, false)
         .with_context(|| format!("{} stays on {}", name, on.branch))?;
@@ -1318,7 +1362,7 @@ fn follows_on(
 }
 
 fn status(ctx: &Ctx, fetch: bool, format: &str, out: &mut dyn Write) -> Result<()> {
-    let (config, root) = crate::config::load_workspace(ctx.start)?;
+    let (config, root) = crate::config::load_outer_workspace(ctx.start)?;
     let Root::Topic(topic) = crate::topic::root(&config, &root, fetch) else {
         bail!("not on a topic");
     };
@@ -1623,6 +1667,7 @@ fn list(ctx: &Ctx, fetch: bool, format: &str, out: &mut dyn Write) -> Result<()>
     let sources = Sources {
         stores: Some(crate::store::Stores::open(&anchor)?),
         cache: None,
+        own_root: false,
     };
     let worktrees = repo.worktrees();
     let names = store_names(&repo, &sources, None);
@@ -1891,6 +1936,7 @@ fn finish(
     let sources = Sources {
         stores: Some(crate::store::Stores::open(&repo.common)?),
         cache: None,
+        own_root: false,
     };
     let names = store_names(&repo, &sources, worktree.as_deref());
 
@@ -1923,12 +1969,28 @@ fn finish(
             bail!("{}", lines.join("\n"));
         }
         let moving: Vec<String> = on_topic.iter().map(|(dir, _)| dir.clone()).collect();
-        let work = uncommitted_work(at, &moving, remove.is_some(), ctx.no_cache);
+        let (work, inside) = uncommitted_work(at, &moving, remove.is_some(), ctx.no_cache);
+        if let Some(dir) = work
+            .iter()
+            .find(|dir| crate::git::porcelain(&at.join(dir)).is_none())
+        {
+            bail!(
+                "git cannot read the status of {}, which may hold work: repair it, or delete it",
+                dir
+            );
+        }
         if !work.is_empty() {
             bail!(
                 "uncommitted changes in {}: commit or stash them (git scale stash -u), or \
                  discard them (git scale reset --hard && git scale clean -fd)",
                 work.join(", ")
+            );
+        }
+        // Not reached by the outer root's git commands.
+        if !inside.is_empty() {
+            bail!(
+                "work that is not pushed in {}: push it from a branch, or discard it, there",
+                inside.join(", ")
             );
         }
     }
@@ -2035,6 +2097,10 @@ fn finish(
             crate::git::run_git(&["worktree", "prune"], Some(&repo.common), true)?;
             for store in sources.stores.iter().flat_map(|s| s.all()) {
                 let _ = crate::git::run_git(&["worktree", "prune"], Some(&store), false);
+                // An own root's stores are in the store it is a worktree of.
+                for inner in crate::store::Stores::open(&store)?.all() {
+                    let _ = crate::git::run_git(&["worktree", "prune"], Some(&inner), false);
+                }
             }
             writeln!(out, "removed {}", relative_to(&cwd, at))?;
         }
@@ -2174,18 +2240,24 @@ fn store_label(store: &Path) -> String {
 /// What `finish` would lose in the worktree at `root`: uncommitted changes
 /// in the root, in each checkout in `moving`, and — when the worktree is to
 /// be removed — in every checkout, or commits a detached one holds on no
-/// branch. Named by directory.
-fn uncommitted_work(root: &Path, moving: &[String], removing: bool, no_cache: bool) -> Vec<String> {
+/// branch. Named by directory; then, apart, those placed inside them.
+fn uncommitted_work(
+    root: &Path,
+    moving: &[String],
+    removing: bool,
+    no_cache: bool,
+) -> (Vec<String>, Vec<String>) {
     let mut found = Vec::new();
+    let mut inside = Vec::new();
     let Ok(config) = load_config(&root.join(CONFIG_FILENAME)) else {
-        return found;
+        return (found, inside);
     };
     let Ok(sources) = Sources::new(root, no_cache) else {
-        return found;
+        return (found, inside);
     };
     let Ok(resolution) = crate::resolve::workspace(&config, root, false, &sources, None, false)
     else {
-        return found;
+        return (found, inside);
     };
     if resolution.root_changes(root).is_some() {
         found.push(".".to_string());
@@ -2199,16 +2271,19 @@ fn uncommitted_work(root: &Path, moving: &[String], removing: bool, no_cache: bo
             continue;
         }
         let planted = resolution.planted_in(&slot.directory);
-        let lost = if crate::git::current_branch(&dest).is_some() {
-            crate::git::uncommitted(&dest, &planted).is_some()
-        } else {
-            crate::git::local_work(&dest, &planted).is_some()
-        };
+        let lost = crate::git::may_have_changes(&dest, &planted)
+            || (crate::git::current_branch(&dest).is_none()
+                && crate::git::local_work(&dest, &planted).is_some());
         if lost {
             found.push(slot.directory.clone());
         }
+        inside.extend(
+            crate::checkout::work_inside(&dest)
+                .iter()
+                .map(|inner| format!("{}/{}", slot.directory, inner)),
+        );
     }
-    found
+    (found, inside)
 }
 
 /// The children of the worktree at `root` on their topic branch, each with
