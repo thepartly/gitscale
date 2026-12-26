@@ -167,6 +167,7 @@ pub fn place(
         artefacts: &artefacts,
         verbose,
         fetch: matches!(opts.network.in_ci(), Network::Online | Network::Scoped),
+        force: opts.force || crate::git::is_ci(),
     };
 
     if !config.repos.is_empty() || !resolution.slots.is_empty() {
@@ -490,12 +491,17 @@ fn relink(
     // Checkouts gitscale made that nothing needs any more — an entry
     // removed or renamed, an implicit dependency nobody asks for — go, unless
     // that would lose something: then only with --force, like an unlinked
-    // checkout. An artefact holds nobody's work: every placement replaces it
-    // whole.
+    // checkout. An artefact holds nobody's work, but a checkout placed inside
+    // it may.
     let mut stale_skipped = 0usize;
     if names.is_empty() {
         for (dir, kind) in crate::ledger::left_behind(config_root, repos) {
             let stale = config_root.join(&dir);
+            if stale.symlink_metadata().is_err() {
+                // Gone with one around it.
+                crate::ledger::forget(config_root, &dir)?;
+                continue;
+            }
             if kind == crate::ledger::Recorded::Link {
                 std::fs::remove_file(&stale)?;
                 crate::ledger::forget(config_root, &dir)?;
@@ -509,6 +515,17 @@ fn relink(
                     format!(
                         "{} (no longer needed, but modified; use --force to remove)",
                         dir
+                    ),
+                )?;
+                stale_skipped += 1;
+                continue;
+            }
+            if let (false, Some(work)) = (force, crate::checkout::work_within(config_root, &dir)) {
+                skip(
+                    out,
+                    format!(
+                        "{} (no longer needed, but {}; use --force to remove)",
+                        dir, work
                     ),
                 )?;
                 stale_skipped += 1;
@@ -567,6 +584,12 @@ fn relink(
                     sym.link_path.display()
                 ),
             )?;
+            skipped += 1;
+            continue;
+        }
+        let dir = sym.link_path.to_string_lossy();
+        if let (false, Some(work)) = (force, crate::checkout::work_within(config_root, &dir)) {
+            skip(out, format!("{} ({}, use --force to relink)", dir, work))?;
             skipped += 1;
             continue;
         }

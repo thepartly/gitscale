@@ -2,11 +2,11 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-756 integration tests (324 normal, 265 edge, 145 error, 22 perf), 40 of them ignored; 173 unit tests.
+762 integration tests (324 normal, 271 edge, 145 error, 22 perf), 40 of them ignored; 175 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
-| [artefact](#artefact) | 26 | 14 | 25 | 7 | 72 |
+| [artefact](#artefact) | 26 | 16 | 25 | 7 | 74 |
 | [cache](#cache) | 14 | 7 | 4 | 0 | 25 |
 | [catalog](#catalog) | 2 | 0 | 0 | 0 | 2 |
 | [check](#check) | 9 | 2 | 2 | 0 | 13 |
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [own_root](#own_root) | 15 | 38 | 0 | 0 | 53 |
+| [own_root](#own_root) | 15 | 41 | 0 | 0 | 56 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -35,7 +35,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [skill](#skill) | 5 | 5 | 3 | 0 | 13 |
 | [stores](#stores) | 3 | 10 | 2 | 1 | 16 |
 | [sync](#sync) | 5 | 7 | 0 | 1 | 13 |
-| [topic](#topic) | 38 | 17 | 12 | 0 | 67 |
+| [topic](#topic) | 38 | 18 | 12 | 0 | 68 |
 | [topic_state](#topic_state) | 2 | 4 | 0 | 0 | 6 |
 | [upgrade](#upgrade) | 14 | 9 | 5 | 0 | 28 |
 | [workspace](#workspace) | 2 | 1 | 1 | 0 | 4 |
@@ -118,6 +118,8 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | artefact-083 | normal | `normal_083_with_access_a_build_pin_is_its_commit` | With access to the sources, a build pin is a checkout of the commit the build was made from. |
 | artefact-084 | normal | `normal_084_one_group_publishes_a_single_layer_image` | One group is one layer: the config travels in the manifest, so the image of a single group is a single layer — the form a deployer such as Argo CD takes as an OCI source. |
 | artefact-085 | edge | `edge_085_no_group_ships_the_config_and_any_may_be_named_gitscale` | The repository's `.gitscale.toml` is never shipped in a layer, even by a group that matches it, and `gitscale` is a group name like any other. |
+| artefact-086 | edge | `edge_086_work_in_a_checkout_inside_an_artefact_keeps_it` | A checkout placed inside an artefact goes with the artefact's files: work in it stops an update, a removal and a change of form, until it is pushed or `--force` says to discard it. A clean one is placed again. |
+| artefact-087 | edge | `edge_087_work_in_one_just_joined_keeps_the_artefact_around_it` | A checkout joined since the last sync counts at once, whether it was an artefact or nothing before: edits in it stop what replaces the artefact around it. |
 
 ### cache
 
@@ -595,6 +597,9 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-054 | edge | `edge_054_a_nested_clones_other_branches_are_work` | A clone made by hand inside the checkout a link would replace goes with its branches and its stash: work on either keeps it. |
 | own_root-055 | edge | `edge_055_a_higher_major_is_named_too` | An own root in a higher major than the release does not hold it either: it is named as the branch goes. |
 | own_root-056 | edge | `edge_056_a_dependant_in_the_middle_of_a_rebase_is_named` | Joining or leaving a library says which dependants it did not touch, for being in the middle of a rebase, and what brings them up to date. |
+| own_root-057 | edge | `edge_057_work_inside_keeps_a_checkout_nothing_needs` | A checkout nothing asks for any more is kept while one the root placed inside it holds work, which its own status does not show. |
+| own_root-058 | edge | `edge_058_changes_a_rebase_set_aside_keep_the_checkout` | A rebase that set changes aside shows a clean status: the checkout is kept for being in the middle of one. |
+| own_root-059 | edge | `edge_059_nested_checkouts_nothing_needs_go_together` | Two checkouts nothing needs, one inside the other and both clean, go in one sync. |
 
 ### placement
 
@@ -909,6 +914,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | topic-065 | normal | `normal_065_a_merge_commit_counts_as_merged` | A root merged with a merge commit, rather than a squash, has every one of its commits in the default branch's history: it is merged, as a topic just started — on the same commit as the default branch — is not. |
 | topic-066 | normal | `normal_066_finish_deletes_merged_remote_branches_and_keeps_the_rest` | `finish` deletes the topic's remote branches the default branches already hold, after its local work, and keeps the rest, naming how to drop them — `--force` too. A remote that refuses the deletion is a warning: what it keeps is held by its default branch, and the finish succeeds. |
 | topic-067 | normal | `normal_067_join_and_leave_run_post_sync` | A join and a leave are placements, so `post_sync` runs after each, as it does after a sync: whatever it sets up for the workspace's checkouts sees the one that moved. A join that fails runs nothing. |
+| topic-068 | edge | `edge_068_finish_keeps_work_no_entry_asks_for` | A checkout inside an artefact whose entry is gone, kept by the sync for the work in it, stops `finish` from removing the worktree: nothing else shows it there. |
 
 ### topic_state
 
@@ -1109,6 +1115,8 @@ In `#[cfg(test)]` modules beside the code, by source file.
 ### src/progress.rs
 
 - `prints_a_shared_hint_once_after_the_failures`
+- `a_directory_inside_another_waits_for_it`
+- `two_spellings_of_a_directory_do_not_wait_for_each_other`
 
 ### src/promote.rs
 

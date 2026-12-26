@@ -2305,3 +2305,121 @@ fn normal_083_with_access_a_build_pin_is_its_commit() {
     assert_eq!(git_stdout(&dest, &["rev-parse", "HEAD"]), built);
     assert!(dest.join("lib.txt").is_file());
 }
+
+/// A checkout placed inside an artefact goes with the artefact's files: work
+/// in it stops an update, a removal and a change of form, until it is pushed
+/// or `--force` says to discard it. A clean one is placed again.
+#[test]
+fn edge_086_work_in_a_checkout_inside_an_artefact_keeps_it() {
+    let env = TestEnv::new("art_nested_work");
+    let bare = env.artefact_repo("app", &[("app.bin", "v1")]);
+    let inner = env.create_bare_repo("inner", "main", &[("i.txt", "i")]);
+    let config = |revision: &str| {
+        format!(
+            "{}\"meta/app/inner\" = {{ url = \"{}\" }}\n",
+            entry_config(&env, &bare, revision),
+            inner.display()
+        )
+    };
+    env.write_config(&config("v1.0.0"));
+    let out = env.run(&["sync"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    env.push_commit(&bare, "main", "README.md", "v2");
+    env.release(&bare, "v1.1.0", &[("app.bin", "v2")]);
+    let file = env.playground.join("meta/app/inner/i.txt");
+    make_tree_writable(file.parent().unwrap());
+    std::fs::write(&file, "mine").unwrap();
+    let kept = |args: &[&str]| {
+        let out = env.run(args);
+        let said = format!("{}{}", out.stdout, out.stderr);
+        assert!(!out.success, "{:?}: {}", args, said);
+        assert!(said.contains("work not pushed in inner"), "{}", said);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        assert_eq!(read(&env, "meta/app/dist/app.bin"), "v1");
+    };
+
+    // Updated.
+    env.write_config(&config("v1.1.0"));
+    kept(&["sync"]);
+    // Its sources in its place.
+    env.write_config(&config("v1.0.0"));
+    env.prefer(&bare, gitscale::prefer::Form::Source);
+    kept(&["sync", "meta/app"]);
+    // No longer needed, with what is in it.
+    env.write_config("[repos]\n");
+    kept(&["sync"]);
+
+    // Discarded.
+    env.write_config(&config("v1.1.0"));
+    let out = env.run(&["sync", "--force"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    assert_eq!(read(&env, "meta/app/dist/app.bin"), "v2");
+
+    // Clean: an update brings both.
+    let out = env.run(&["sync"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "i");
+    env.write_config(&config("v1.0.0"));
+    let out = env.run(&["sync"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    assert_eq!(read(&env, "meta/app/dist/app.bin"), "v1");
+    let out = env.run(&["sync"]);
+    assert!(out.success, "{}{}", out.stdout, out.stderr);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "i");
+}
+
+/// A workspace on the topic `feat` with the artefact `meta/app`, and
+/// `meta/app/inner` inside it, declared with `options`. Returns the config at
+/// a release of `app`, of which there are two.
+fn nested_on_topic(env: &TestEnv, options: &str) -> impl Fn(&str) -> String {
+    let bare = env.artefact_repo("app", &[("app.bin", "v1")]);
+    let inner = env.artefact_repo("inner", &[("i.bin", "i")]);
+    env.push_commit(&bare, "main", "README.md", "v2");
+    env.release(&bare, "v1.1.0", &[("app.bin", "v2")]);
+    env.prefer(&inner, gitscale::prefer::Form::Artefact);
+    let (first, second) = (
+        entry_config(env, &bare, "v1.0.0"),
+        entry_config(env, &bare, "v1.1.0"),
+    );
+    let entry = format!(
+        "\"meta/app/inner\" = {{ url = \"{}\", revision = \"v1.0.0\"{} }}\n",
+        inner.display(),
+        options
+    );
+    move |revision| {
+        let base = if revision == "v1.0.0" {
+            &first
+        } else {
+            &second
+        };
+        format!("{}{}", base, entry)
+    }
+}
+
+/// A checkout joined since the last sync counts at once, whether it was an
+/// artefact or nothing before: edits in it stop what replaces the artefact
+/// around it.
+#[test]
+fn edge_087_work_in_one_just_joined_keeps_the_artefact_around_it() {
+    for (name, options) in [("artefact", ""), ("lazy", ", lazy = true")] {
+        let env = TestEnv::new(&format!("art_nested_joined_{}", name));
+        let config = nested_on_topic(&env, options);
+        env.write_config(&config("v1.0.0"));
+        run_git_pub(&env.playground, &["switch", "-q", "-c", "feat"]);
+        let out = env.run(&["sync"]);
+        assert!(out.success, "{}{}", out.stdout, out.stderr);
+        let out = env.run(&["topic", "join", "meta/app/inner"]);
+        assert!(out.success, "{}{}", out.stdout, out.stderr);
+        let file = env.playground.join("meta/app/inner/README.md");
+        std::fs::write(&file, "mine").unwrap();
+
+        env.write_config(&config("v1.1.0"));
+        for args in [&["sync"][..], &["topic", "join", "meta/app"]] {
+            let out = env.run(args);
+            let said = format!("{}{}", out.stdout, out.stderr);
+            assert!(!out.success, "{} {:?}: {}", name, args, said);
+            assert!(said.contains("work not pushed in inner"), "{}", said);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! checkout on it and take it off, and `start`, `switch`, `status`, `list` and
 //! `finish` begin, go to, show and end topics.
 
+use crate::support::artefacts::make_tree_writable;
 use crate::support::worktrees::*;
 use crate::support::{run_git_pub, strip_ansi, TestEnv};
 
@@ -2281,4 +2282,58 @@ fn normal_067_join_and_leave_run_post_sync() {
     let out = gs(&ws, &["topic", "join", "imports/nothing"]);
     assert!(!out.success, "{}", out.stdout);
     assert_eq!(count(), synced + 2, "a failed join");
+}
+
+/// A checkout inside an artefact whose entry is gone, kept by the sync for the
+/// work in it, stops `finish` from removing the worktree: nothing else shows
+/// it there.
+#[test]
+fn edge_068_finish_keeps_work_no_entry_asks_for() {
+    let env = TestEnv::new("finish_leftover");
+    let app = env.artefact_repo("app", &[("app.bin", "build")]);
+    let inner = env.create_bare_repo("inner", "main", &[("README.md", "inner")]);
+    let root = artefact_workspace(&env, &app, gitscale::prefer::Form::Artefact);
+    let ws = env.repos_remote.join("task");
+    ok(&gs(
+        &root,
+        &[
+            "topic",
+            "start",
+            "task",
+            "--worktree",
+            "--dir",
+            ws.to_str().unwrap(),
+        ],
+    ));
+    let path = ws.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let entry = format!("\"meta/app/inner\" = {{ url = \"{}\" }}\n", inner.display());
+    std::fs::write(&path, format!("{}{}", config, entry)).unwrap();
+    ok(&gs(&ws, &["sync"]));
+    assert!(!ws.join("meta/app/.git").exists(), "installed as its image");
+    let file = ws.join("meta/app/inner/README.md");
+    make_tree_writable(file.parent().unwrap());
+    std::fs::write(&file, "mine").unwrap();
+    std::fs::write(&path, &config).unwrap();
+    assert!(!gs(&ws, &["sync"]).success);
+
+    let out = gs(&ws, &["topic", "finish", "--force"]);
+    assert!(!out.success, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("not pushed in meta/app/inner"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+
+    // Clean, with a branch of another's in the store and a bisect nobody
+    // ended: neither goes with it.
+    let dest = file.parent().unwrap();
+    run_git_pub(dest, &["checkout", "-q", "README.md"]);
+    run_git_pub(dest, &["switch", "-q", "-c", "elsewhere"]);
+    commit_in(dest, "e.txt", "e");
+    run_git_pub(dest, &["switch", "-q", "--detach", "origin/main"]);
+    run_git_pub(dest, &["bisect", "start"]);
+    ok(&gs(&ws, &["topic", "finish", "--force"]));
+    assert!(!ws.exists());
 }

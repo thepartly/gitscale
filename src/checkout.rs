@@ -57,6 +57,8 @@ pub struct Placer<'a> {
     /// Fetch each store before placing from it. Off, a store is fetched
     /// only when it lacks the commit to place.
     pub fetch: bool,
+    /// Replace an artefact even when that loses work placed inside it.
+    pub force: bool,
 }
 
 impl Placer<'_> {
@@ -80,7 +82,7 @@ impl Placer<'_> {
         }
         if crate::prefer::on_disk(self.config_root, name) == Some(Form::Artefact) {
             // The image installed here: the sources take its place.
-            crate::artefact::uninstall(self.config_root, name)?;
+            crate::artefact::uninstall(self.config_root, name, self.force)?;
         }
         let target = match &slot.topic {
             Some(topic) if self.sources.own_root => Target::Detached(topic.commit.clone()),
@@ -125,7 +127,7 @@ impl Placer<'_> {
             }
             std::fs::remove_file(&dest)?;
         } else if crate::prefer::on_disk(self.config_root, name) == Some(Form::Artefact) {
-            crate::artefact::uninstall(self.config_root, name)?;
+            crate::artefact::uninstall(self.config_root, name, force)?;
         } else if crate::git::is_checkout(&dest) {
             if let (false, Some(work)) = (force, work_to_lose(self.config_root, name, &[])) {
                 bail!(
@@ -186,10 +188,12 @@ impl Placer<'_> {
             self.artefacts.check_image(entry)?;
             self.remove_source(entry, &dest)?;
         }
-        Ok(match self.artefacts.pull(entry, &dest, commit)? {
-            Pulled::Updated(tag) => format!("{} (artefact {})", name, tag),
-            Pulled::Current(tag) => format!("{} (artefact {}, up to date)", name, tag),
-        })
+        Ok(
+            match self.artefacts.pull(entry, &dest, commit, self.force)? {
+                Pulled::Updated(tag) => format!("{} (artefact {})", name, tag),
+                Pulled::Current(tag) => format!("{} (artefact {}, up to date)", name, tag),
+            },
+        )
     }
 
     /// A source checkout replaced by its artefact — its form changed, or it
@@ -618,28 +622,52 @@ fn work_to_lose(config_root: &Path, directory: &str, planted: &[String]) -> Opti
     if let Some(work) = crate::git::local_work(dest, planted) {
         return Some(work);
     }
-    // Those the root itself placed inside its directory go with it too.
-    let nested = crate::ledger::git_checkouts(config_root)
+    if crate::git::unfinished(dest) {
+        return Some("a rebase or a merge is not finished in it".to_string());
+    }
+    work_within(config_root, directory)
+}
+
+/// What taking away the directory at `directory` would lose of the checkouts
+/// placed inside it, which its own status does not show, or `None`: those the
+/// root placed there, and those the checkout there placed.
+pub fn work_within(config_root: &Path, directory: &str) -> Option<String> {
+    let dest = &config_root.join(directory);
+    // Of every kind: one recorded as an artefact may be its sources by now.
+    let nested = crate::ledger::checkouts(config_root)
         .into_iter()
         .filter_map(|dir| {
             let inside = Path::new(&dir).strip_prefix(directory).ok()?;
             (!inside.as_os_str().is_empty()).then(|| inside.to_string_lossy().into_owned())
         })
-        .find(|inside| {
-            let inner = dest.join(inside);
-            crate::git::is_checkout(&inner)
-                && !inner.is_symlink()
-                && if in_store(&inner) {
-                    work_to_lose(dest, inside, &[]).is_some()
-                } else {
-                    crate::git::is_tree_modified(&inner)
-                }
-        });
-    work_inside(dest)
-        .into_iter()
-        .next()
-        .or(nested)
-        .map(|inner| format!("work not pushed in {}", inner))
+        .find(|inside| goes_with_work(dest, inside));
+    // Asked of an artefact, git would answer for the repository around it.
+    let placed = if crate::git::is_checkout(dest) {
+        work_inside(dest)
+    } else {
+        Vec::new()
+    };
+    placed.into_iter().next().or(nested).map(|inner| {
+        if crate::git::unfinished(&dest.join(&inner)) {
+            format!("a rebase or a merge is not finished in {}", inner)
+        } else {
+            format!("work not pushed in {}", inner)
+        }
+    })
+}
+
+/// Whether there is a checkout at `directory` and taking it away would lose
+/// work: a branch or a stash in its store stays there, and does not count.
+pub fn goes_with_work(config_root: &Path, directory: &str) -> bool {
+    let dest = config_root.join(directory);
+    if !crate::git::is_checkout(&dest) || dest.is_symlink() {
+        return false;
+    }
+    if in_store(&dest) {
+        work_to_lose(config_root, directory, &[]).is_some()
+    } else {
+        crate::git::is_tree_modified(&dest)
+    }
 }
 
 /// Whether the checkout at `dest` is a worktree of a store, which keeps its
@@ -672,7 +700,7 @@ pub fn work_inside(dest: &Path) -> Vec<String> {
             } else {
                 crate::git::porcelain(&inner).is_none() || crate::git::unpushed(&inner) > 0
             };
-            lost || !work_inside(&inner).is_empty()
+            lost || crate::git::unfinished(&inner) || !work_inside(&inner).is_empty()
         })
         .collect()
 }
@@ -722,7 +750,7 @@ fn remove_checkout(dest: &Path, store: Option<&Path>) -> Result<()> {
 /// Take away the checkout of the lazy repository at `url`, at `directory`,
 /// when that loses nothing: uncommitted changes, other than the `planted`
 /// links, or commits no remote has keep a source checkout. An artefact's
-/// image holds nothing of its own and goes.
+/// image holds nothing of its own, and goes unless a checkout inside it does.
 pub fn drop_lazy(
     config_root: &Path,
     directory: &str,
@@ -738,7 +766,10 @@ pub fn drop_lazy(
         if crate::artefact::installed(config_root, directory).is_none() {
             return Ok(Dropped::Absent);
         }
-        crate::artefact::uninstall(config_root, directory)?;
+        if let Some(work) = work_within(config_root, directory) {
+            return Ok(Dropped::Kept(work));
+        }
+        crate::artefact::uninstall(config_root, directory, false)?;
         crate::ledger::forget(config_root, directory)?;
         return Ok(Dropped::Removed);
     }

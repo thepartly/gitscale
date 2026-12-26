@@ -1625,3 +1625,115 @@ fn edge_056_a_dependant_in_the_middle_of_a_rebase_is_named() {
     ok(&gs(&app, &["sync"]));
     assert!(app.join("imports/lib").is_symlink());
 }
+
+/// A checkout nothing asks for any more is kept while one the root placed
+/// inside it holds work, which its own status does not show.
+#[test]
+fn edge_057_work_inside_keeps_a_checkout_nothing_needs() {
+    let g = group("own_stale_with_work");
+    let path = g.ws.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let bare = g
+        .env
+        .create_bare_repo("inner", "main", &[("README.md", "inner")]);
+    edit(
+        &path,
+        &format!(
+            "{}\"repos/plain/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            bare.display()
+        ),
+    );
+    ok(&gs(&g.ws, &["sync"]));
+    let inner = g.dir("repos/plain/inner");
+    edit(&inner.join("README.md"), "mine");
+    edit(&path, "[repos]\n");
+    let out = gs(&g.ws, &["sync"]);
+    assert!(!out.success, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("repos/plain (no longer needed, but work not pushed in inner"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(inner.join("README.md")).unwrap(),
+        "mine"
+    );
+}
+
+/// A rebase that set changes aside shows a clean status: the checkout is kept
+/// for being in the middle of one.
+#[test]
+fn edge_058_changes_a_rebase_set_aside_keep_the_checkout() {
+    let g = group("own_autostash");
+    let path = g.ws.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let bare = g
+        .env
+        .create_bare_repo("inner", "main", &[("README.md", "inner")]);
+    edit(
+        &path,
+        &format!(
+            "{}\"repos/plain/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            bare.display()
+        ),
+    );
+    ok(&gs(&g.ws, &["sync"]));
+    let inner = g.dir("repos/plain/inner");
+    run_git_pub(&inner, &["switch", "-q", "-c", "mine"]);
+    commit_in(&inner, "c.txt", "c");
+    run_git_pub(&inner, &["push", "-q", "-u", "origin", "mine"]);
+    edit(&inner.join("README.md"), "mine");
+    run_git_pub(
+        &inner,
+        &[
+            "-c",
+            "sequence.editor=sed -i 1s/pick/edit/",
+            "rebase",
+            "-q",
+            "-i",
+            "--autostash",
+            "HEAD~1",
+        ],
+    );
+    assert_eq!(git(&inner, &["status", "--porcelain"]), "");
+    edit(&path, "[repos]\n");
+    let out = gs(&g.ws, &["sync"]);
+    assert!(
+        out.stdout
+            .contains("a rebase or a merge is not finished in inner"),
+        "{}",
+        out.stdout
+    );
+    run_git_pub(&inner, &["rebase", "--continue"]);
+    assert_eq!(
+        std::fs::read_to_string(inner.join("README.md")).unwrap(),
+        "mine"
+    );
+}
+
+/// Two checkouts nothing needs, one inside the other and both clean, go in
+/// one sync.
+#[test]
+fn edge_059_nested_checkouts_nothing_needs_go_together() {
+    let g = group("own_stale_nested");
+    let path = g.ws.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let bare = g
+        .env
+        .create_bare_repo("inner", "main", &[("README.md", "inner")]);
+    edit(
+        &path,
+        &format!(
+            "{}\"repos/plain/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            bare.display()
+        ),
+    );
+    ok(&gs(&g.ws, &["sync"]));
+    edit(&path, "[repos]\n");
+    ok(&gs(&g.ws, &["sync"]));
+    assert!(!g.dir("repos/plain").exists());
+}
