@@ -369,7 +369,9 @@ fn topic_view(
     };
     let mut states = std::collections::BTreeMap::new();
     let mut behind = std::collections::BTreeMap::new();
-    for slot in resolution.topic_slots() {
+    // A linked one's state is told where it is checked out.
+    let here = resolution.topic_slots().into_iter();
+    for slot in here.filter(|s| s.linked.is_none()) {
         let store = stores.repo_path(&crate::ci::remote_url(&slot.url));
         let planted = resolution.planted_in(&slot.directory);
         let state = crate::promote::assess(config_root, &store, slot, &planted, None);
@@ -473,6 +475,7 @@ fn unresolved_slot(
         branch: None,
         topic: None,
         pinned_by: None,
+        linked: None,
         lazy: e.lazy,
         presence: prefs.presence(&e.repo_url),
         required_by: None,
@@ -497,6 +500,9 @@ fn notes(slot: &Slot, topic: &TopicView) -> Vec<String> {
         } else {
             "topic, from remote".to_string()
         });
+        if let Some(beside) = &slot.linked {
+            notes.push(format!("linked to {}", beside.name));
+        }
         if let Some(waits) = topic.waits.get(&slot.directory).filter(|w| !w.is_empty()) {
             notes.push(format!("waits on {}", waits.join(", ")));
         }
@@ -647,6 +653,9 @@ fn print_why(resolution: &Resolution, dirs: &[String], out: &mut dyn Write) -> R
                 out,
                 "  selected  no revision asked for: the default branch's head"
             )?,
+        }
+        if let Some(beside) = &slot.linked {
+            writeln!(out, "  linked  {}, joined at the root above", beside.name)?;
         }
         if slot.requests.is_empty() {
             continue;
@@ -1223,6 +1232,7 @@ fn add_resolution(
             "state": topic.states.get(&slot.directory).map(|s| s.label()),
         })),
         "pinned_by": slot.pinned_by,
+        "linked": slot.linked.as_ref().map(|b| &b.name),
     });
     if let (Some(row), serde_json::Value::Object(fields)) = (row.as_object_mut(), fields) {
         row.extend(fields);

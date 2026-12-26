@@ -22,6 +22,7 @@ expression: parsed
     "implicit": false,
     "lazy": false,
     "lazy_reason": null,
+    "linked": null,
     "notes": [],
     "pinned_by": null,
     "reason": "only",

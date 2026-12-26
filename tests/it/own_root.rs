@@ -3,7 +3,7 @@
 //! each a root of its own.
 
 use crate::support::resolution::{repos, tag_commit, tagged};
-use crate::support::worktrees::{branch, commit_in, git, gs, head, identity, ok, writable};
+use crate::support::worktrees::{branch, commit_in, git, git_ok, gs, head, identity, ok, writable};
 use crate::support::{edit, run_git_pub, CliOutput, TestEnv};
 use gitscale::trust::ALLOW_ENV;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 struct Group {
     env: TestEnv,
     lib: PathBuf,
-    app: PathBuf,
     ws: PathBuf,
 }
 
@@ -63,7 +62,7 @@ fn group_with(name: &str, extra: &str) -> Group {
     identity(&ws);
     ok(&gs(&ws, &["sync"]));
     ok(&gs(&ws, &["topic", "start", "feat"]));
-    Group { env, lib, app, ws }
+    Group { env, lib, ws }
 }
 
 impl Group {
@@ -193,7 +192,7 @@ fn normal_004_an_outer_sync_places_those_in_use_only() {
     let config = std::fs::read_to_string(app.join(".gitscale.toml")).unwrap();
     ok(&gs(&g.ws, &["topic", "leave", "repos/app"]));
     g.env.push_commit(
-        &g.app,
+        &g.env.repos_remote.join("app.git"),
         "main",
         ".gitscale.toml",
         &config.replace("v1.0.0", "v2.0.0"),
@@ -400,7 +399,148 @@ fn edge_012_each_worktree_of_the_outer_root_has_its_own_dependencies() {
     run_git_pub(&app, &["checkout", "-q", ".gitscale.toml"]);
     ok(&gs(&two, &["topic", "finish", "--force"]));
     assert!(!two.exists());
-    let _ = &g.app;
+}
+
+/// Joining a library links it into every own root that depends on it, joined
+/// before or after it and whatever each pins, so an edit in it shows in all
+/// at once. Leaving it puts each back at its own pin.
+#[test]
+fn normal_017_a_library_joined_beside_is_linked_into_its_dependants() {
+    let g = group("own_link");
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app/imports/lib");
+    let web = g.dir("repos/web/imports/lib");
+    assert!(!app.is_symlink());
+    g.join(&["repos/lib"]);
+    assert_eq!(
+        std::fs::read_link(&app).unwrap(),
+        PathBuf::from("../../lib")
+    );
+    g.join(&["repos/web"]);
+    assert!(web.is_symlink());
+
+    // Not committed, and then committed and not pushed.
+    edit(&g.dir("repos/lib/README.md"), "changed");
+    for lib in [&app, &web] {
+        assert_eq!(
+            std::fs::read_to_string(lib.join("README.md")).unwrap(),
+            "changed"
+        );
+    }
+    commit_in(&g.dir("repos/lib"), "README.md", "committed");
+    ok(&gs(&g.ws, &["sync"]));
+    for dir in ["repos/app", "repos/web"] {
+        let at = g.dir(dir);
+        ok(&gs(&at, &["sync"]));
+        assert!(at.join("imports/lib").is_symlink());
+        assert_eq!(git(&at, &["status", "--porcelain"]), "");
+        let listed = gs(&at, &["ls"]);
+        ok(&listed);
+        assert!(
+            listed.stdout.contains("linked to repos/lib"),
+            "{}",
+            listed.stdout
+        );
+        let explained = gs(&at, &["explain", "imports/lib"]);
+        ok(&explained);
+        assert!(
+            explained.stdout.contains("linked  repos/lib"),
+            "{}",
+            explained.stdout
+        );
+        ok(&gs(&at, &["hash", "imports/lib"]));
+    }
+
+    run_git_pub(&g.dir("repos/lib"), &["reset", "-q", "--hard", "HEAD~1"]);
+    ok(&gs(&g.ws, &["topic", "leave", "repos/lib"]));
+    for (lib, tag) in [(&app, "v1.0.0"), (&web, "v2.0.0")] {
+        assert!(!lib.is_symlink());
+        assert_eq!(head(lib), tag_commit(&g.lib, tag));
+        assert!(!writable(&lib.join("README.md")));
+    }
+}
+
+/// `override` keeps a dependency at its pin, and so does an own root on a
+/// branch other than the library's.
+#[test]
+fn normal_018_an_override_or_another_branch_keeps_the_pin() {
+    let g = group("own_link_pin");
+    g.join(&["repos/app", "repos/web", "repos/lib"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    edit(
+        &path,
+        &config.replace("\"v1.0.0\"", "\"v1.0.0\", override = true"),
+    );
+    ok(&gs(&app, &["sync"]));
+    assert!(!app.join("imports/lib").is_symlink());
+    assert_eq!(head(&app.join("imports/lib")), tag_commit(&g.lib, "v1.0.0"));
+
+    let web = g.dir("repos/web");
+    run_git_pub(&web, &["switch", "-q", "-c", "elsewhere"]);
+    ok(&gs(&web, &["sync"]));
+    assert!(!web.join("imports/lib").is_symlink());
+    assert_eq!(head(&web.join("imports/lib")), tag_commit(&g.lib, "v2.0.0"));
+}
+
+/// A link is nobody's work: it stays through `clean`, and `leave` and
+/// `finish` pass it by. An own root that leaves the topic loses it.
+#[test]
+fn edge_019_a_link_is_not_work_and_goes_with_the_topic() {
+    let g = group("own_link_clean");
+    g.join(&["repos/app", "repos/lib"]);
+    let link = g.dir("repos/app/imports/lib");
+    ok(&gs(&g.ws, &["clean", "-fdx"]));
+    ok(&gs(&g.dir("repos/app"), &["clean", "-fdx"]));
+    assert!(link.is_symlink());
+    edit(&g.dir("repos/lib/README.md"), "changed");
+    ok(&gs(&g.ws, &["topic", "leave", "repos/app"]));
+    assert!(!link.is_symlink());
+    assert_eq!(head(&link), tag_commit(&g.lib, "v1.0.0"));
+    assert!(writable(&g.dir("repos/lib/README.md")));
+
+    run_git_pub(&g.dir("repos/lib"), &["checkout", "-q", "README.md"]);
+    g.join(&["repos/app"]);
+    assert!(link.is_symlink());
+    ok(&gs(&g.ws, &["topic", "finish", "--force"]));
+    assert!(!link.is_symlink());
+}
+
+/// A checkout with changes in the link's place is kept and named; `--force`
+/// replaces it.
+#[test]
+fn edge_020_changes_in_the_links_place_are_kept() {
+    let g = group("own_link_dirty");
+    g.join(&["repos/app"]);
+    let lib = g.dir("repos/app/imports/lib");
+    edit(&lib.join("README.md"), "mine");
+    let out = gs(&g.ws, &["topic", "join", "repos/lib"]);
+    ok(&out);
+    let said = format!("{}{}", out.stdout, out.stderr);
+    assert!(
+        said.contains("imports/lib: not replaced by a link to repos/lib"),
+        "{}",
+        said
+    );
+    assert_eq!(
+        std::fs::read_to_string(lib.join("README.md")).unwrap(),
+        "mine"
+    );
+    assert!(!gs(&g.dir("repos/app"), &["sync"]).success);
+    ok(&gs(&g.dir("repos/app"), &["sync", "--force"]));
+    assert!(lib.is_symlink());
+}
+
+/// A dependency taken out of the config while it is a link: the link goes,
+/// and what it pointed at stays.
+#[test]
+fn edge_021_an_unrequired_link_goes_and_its_target_stays() {
+    let g = group("own_link_unrequire");
+    g.join(&["repos/app", "repos/lib"]);
+    ok(&gs(&g.dir("repos/app"), &["unrequire", "imports/lib"]));
+    assert!(!g.dir("repos/app/imports/lib").is_symlink());
+    assert!(g.dir("repos/lib/README.md").is_file());
 }
 
 /// A commit made on a detached dependency, which no branch holds, stops
@@ -681,6 +821,301 @@ fn edge_037_work_inside_one_made_recursive_stops_finish() {
     assert_eq!(head(&lib), mine);
 }
 
+/// `git upgrade` in an own root, once the library it links to is released,
+/// raises the pin and leaves the joined checkout on its branch.
+#[test]
+fn normal_022_an_upgrade_leaves_the_joined_library_alone() {
+    let g = group("own_link_upgrade");
+    g.join(&["repos/app", "repos/lib"]);
+    let lib = g.dir("repos/lib");
+    commit_in(&lib, "README.md", "better");
+    run_git_pub(&lib, &["push", "-q", "-u", "origin", "feat"]);
+    run_git_pub(&g.lib, &["update-ref", "refs/heads/main", "feat"]);
+    run_git_pub(&g.lib, &["tag", "v1.1.0", "feat"]);
+
+    let app = g.dir("repos/app");
+    let out = gs(&app, &["upgrade"]);
+    ok(&out);
+    assert!(
+        out.stdout.contains("git topic leave repos/lib"),
+        "{}",
+        out.stdout
+    );
+    let config = std::fs::read_to_string(app.join(".gitscale.toml")).unwrap();
+    assert!(config.contains("v1.1.0"), "{}", config);
+    assert_eq!(branch(&lib).as_deref(), Some("feat"));
+    assert!(writable(&lib.join("README.md")));
+    assert!(app.join("imports/lib").is_symlink());
+
+    ok(&gs(&g.ws, &["topic", "leave", "repos/lib"]));
+    assert_eq!(head(&app.join("imports/lib")), tag_commit(&g.lib, "v1.1.0"));
+}
+
+/// A dependency with another placed inside its directory is not linked: that
+/// one would go in the joined checkout. It stays at its pin, though the joined
+/// one is at a commit only it has.
+#[test]
+fn edge_023_one_that_holds_another_stays_at_its_pin() {
+    let g = group("own_link_holds");
+    g.join(&["repos/app", "repos/lib"]);
+    commit_in(&g.dir("repos/lib"), "README.md", "not pushed");
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let plain = g.env.repos_remote.join("plain.git");
+    let config = std::fs::read_to_string(&path).unwrap();
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/lib/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    ok(&gs(&app, &["sync"]));
+    let lib = app.join("imports/lib");
+    assert!(!lib.is_symlink());
+    assert_eq!(head(&lib), tag_commit(&g.lib, "v1.0.0"));
+    assert!(lib.join("inner/p.txt").is_file());
+    assert!(!g.dir("repos/lib/inner").exists());
+}
+
+/// What a build wrote over a dependency does not stop `finish` halfway, though
+/// links beside it have to go and it cannot be moved to its pin.
+#[test]
+fn edge_031_a_build_in_a_dependency_does_not_stop_finish() {
+    let g = group("own_finish_built");
+    g.join(&["repos/app", "repos/lib"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let plain = g.env.repos_remote.join("plain.git");
+    let config = std::fs::read_to_string(&path).unwrap();
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/plain\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    identity(&app);
+    run_git_pub(&app, &["commit", "-q", "-am", "plain"]);
+    ok(&gs(&app, &["sync"]));
+    run_git_pub(&app, &["push", "-q", "-u", "origin", "feat"]);
+    edit(&app.join("imports/plain/p.txt"), "built");
+    let out = gs(&g.ws, &["topic", "finish", "--force"]);
+    ok(&out);
+    assert_eq!(branch(&g.ws).as_deref(), Some("main"));
+    assert!(!app.join("imports/lib").is_symlink());
+    assert!(!crate::support::worktrees::has_ref(
+        &g.ws,
+        "refs/heads/feat"
+    ));
+}
+
+/// Work in a checkout placed inside the one a link would replace, which git
+/// does not show there, keeps it: in an own root of its own, or an entry the
+/// config no longer has.
+#[test]
+fn edge_038_work_nested_in_the_links_place_is_kept() {
+    let g = group("own_link_nested_work");
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let plain = g.env.repos_remote.join("plain.git");
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/lib/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    ok(&gs(&app, &["sync"]));
+    let inner = app.join("imports/lib/inner/p.txt");
+    edit(&inner, "mine");
+    edit(&path, &config);
+    let out = gs(&g.ws, &["topic", "join", "repos/lib"]);
+    assert!(out.stderr.contains("inner"), "{}{}", out.stdout, out.stderr);
+    assert_eq!(std::fs::read_to_string(&inner).unwrap(), "mine");
+}
+
+/// A dependency once placed inside a directory that is now a link is in the
+/// joined checkout's tree: a sync does not follow the link to remove it.
+#[test]
+fn edge_039_nothing_is_removed_through_a_link() {
+    let g = group("own_link_through");
+    let plain = g.env.repos_remote.join("plain.git");
+    let nested = |dir: &str| repos(&[(dir, &plain, "")]);
+    g.env
+        .push_commit(&g.lib, "main", ".gitscale.toml", &nested("inner"));
+    ok(&gs(&g.ws, &["sync"]));
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"v1.0.0\"", "\"v1.0.0\", recursive = false");
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/lib/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    ok(&gs(&app, &["sync"]));
+    g.join(&["repos/lib"]);
+    ok(&gs(&g.dir("repos/lib"), &["sync"]));
+    let inner = g.dir("repos/lib/inner/p.txt");
+    edit(&inner, "mine");
+    edit(&path, &config);
+    ok(&gs(&app, &["sync", "--force"]));
+    assert!(app.join("imports/lib").is_symlink());
+    assert_eq!(std::fs::read_to_string(&inner).unwrap(), "mine");
+}
+
+/// A checkout whose status git cannot read is not taken for one without work.
+#[test]
+fn edge_040_an_unreadable_checkout_is_not_replaced_by_a_link() {
+    let g = group("own_link_unreadable");
+    g.join(&["repos/app"]);
+    let lib = g.dir("repos/app/imports/lib");
+    edit(&lib.join("README.md"), "mine");
+    let index = git(&lib, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(Path::new(index.trim()).join("index"), "broken").unwrap();
+    let out = gs(&g.ws, &["topic", "join", "repos/lib"]);
+    assert!(
+        out.stderr.contains("cannot be read"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(!lib.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(lib.join("README.md")).unwrap(),
+        "mine"
+    );
+}
+
+/// The library's remote branch outlives the first own root's upgrade while
+/// another still builds from it, and goes with the last one's.
+#[test]
+fn normal_041_the_last_dependants_upgrade_deletes_the_branch() {
+    let g = group("own_link_upgrade_two");
+    let config = std::fs::read_to_string(g.dir("repos/app/.gitscale.toml")).unwrap();
+    g.env.push_commit(
+        &g.env.repos_remote.join("web.git"),
+        "main",
+        ".gitscale.toml",
+        &config,
+    );
+    ok(&gs(&g.ws, &["sync"]));
+    g.join(&["repos/app", "repos/web", "repos/lib"]);
+    let lib = g.dir("repos/lib");
+    commit_in(&lib, "README.md", "better");
+    run_git_pub(&lib, &["push", "-q", "-u", "origin", "feat"]);
+    run_git_pub(&g.lib, &["update-ref", "refs/heads/main", "feat"]);
+    run_git_pub(&g.lib, &["tag", "v1.1.0", "feat"]);
+    let there = || git_ok(&g.lib, &["rev-parse", "-q", "--verify", "refs/heads/feat"]);
+
+    let app = g.dir("repos/app");
+    identity(&app);
+    let out = gs(&app, &["upgrade", "--commit"]);
+    ok(&out);
+    assert!(
+        out.stdout
+            .contains("origin/feat stays while repos/web still follows it")
+            && out
+                .stdout
+                .contains("this repository — git push -u origin feat"),
+        "{}",
+        out.stdout
+    );
+    assert!(there());
+    let out = gs(&g.dir("repos/web"), &["upgrade"]);
+    ok(&out);
+    assert!(out.stdout.contains("deleted origin/feat"), "{}", out.stdout);
+    assert!(!there());
+
+    // Done with, though the link stays until the library leaves.
+    let out = gs(&app, &["upgrade"]);
+    ok(&out);
+    assert!(
+        !out.stdout.contains("next to merge: imports/lib"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// A library goes before the own roots that depend on it, whatever their
+/// names; two that depend on each other do not wait for ever.
+#[test]
+fn normal_042_git_runs_in_a_library_before_its_dependants() {
+    let g = group("own_order");
+    g.join(&["repos/app", "repos/lib"]);
+    let order = |args: &[&str]| {
+        let out = gs(&g.ws, args);
+        ok(&out);
+        let at = |name: &str| {
+            out.stdout
+                .find(name)
+                .unwrap_or_else(|| panic!("{}: {}", name, out.stdout))
+        };
+        (at("repos/lib"), at("repos/app"))
+    };
+    let (lib, app) = order(&["log", "-1", "--format=%H"]);
+    assert!(lib < app);
+    edit(
+        &g.dir("repos/lib/.gitscale.toml"),
+        &repos(&[("deps/app", &g.env.repos_remote.join("app.git"), "")]),
+    );
+    order(&["log", "-1", "--format=%H", "--parallel=4"]);
+}
+
+/// When an own root's config does not read as the library leaves, the leave
+/// says its dependencies are not placed.
+#[test]
+fn edge_043_a_leave_warns_of_a_dependant_it_cannot_read() {
+    let g = group("own_link_bad_config");
+    g.join(&["repos/app", "repos/lib"]);
+    let path = g.dir("repos/app/.gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    edit(&path, "[repos\n");
+    let out = gs(&g.ws, &["topic", "leave", "repos/lib"]);
+    assert!(
+        out.stderr
+            .contains("the dependencies of repos/app are not placed"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    edit(&path, &config);
+    ok(&gs(&g.ws, &["sync"]));
+    assert!(!g.dir("repos/app/imports/lib").is_symlink());
+}
+
+/// A link a person put in the place of a dependency is theirs: it stays, and
+/// the placement says how to go on.
+#[test]
+fn edge_044_a_persons_own_link_is_kept() {
+    let g = group("own_link_theirs");
+    g.join(&["repos/app"]);
+    let lib = g.dir("repos/app/imports/lib");
+    let theirs = g.env.repos_remote.join("theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::remove_dir_all(&lib).unwrap();
+    std::os::unix::fs::symlink(&theirs, &lib).unwrap();
+    let out = gs(&g.ws, &["topic", "join", "repos/lib"]);
+    assert!(
+        out.stderr.contains("override = true"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert_eq!(std::fs::read_link(&lib).unwrap(), theirs);
+}
+
 /// A dependency whose status git cannot read may hold work: it stops `finish`,
 /// and keeps a checkout nothing asks for any more.
 #[test]
@@ -721,5 +1156,119 @@ fn edge_049_an_unreadable_dependency_counts_as_work() {
     assert_eq!(
         std::fs::read_to_string(lib.join("README.md")).unwrap(),
         "mine"
+    );
+}
+
+/// An own root in another major of the library does not hold its branch: no
+/// upgrade of it would let go. It is named as the branch goes.
+#[test]
+fn edge_050_another_major_is_named_and_does_not_keep_the_branch() {
+    let g = group("own_link_majors");
+    g.join(&["repos/app", "repos/web", "repos/lib"]);
+    let lib = g.dir("repos/lib");
+    commit_in(&lib, "README.md", "better");
+    run_git_pub(&lib, &["push", "-q", "-u", "origin", "feat"]);
+    run_git_pub(&g.lib, &["update-ref", "refs/heads/main", "feat"]);
+    run_git_pub(&g.lib, &["tag", "v2.1.0", "feat"]);
+    let out = gs(&g.dir("repos/web"), &["upgrade"]);
+    ok(&out);
+    assert!(
+        out.stdout.contains("deleted origin/feat")
+            && out
+                .stdout
+                .contains("without origin/feat, repos/app goes back"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// Another topic's commits on a library do not hold a clean checkout of it
+/// placed inside the one a link replaces.
+#[test]
+fn edge_051_another_topics_commits_do_not_keep_a_nested_checkout() {
+    let g = group("own_link_other_topic");
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let plain = g.env.repos_remote.join("plain.git");
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/lib/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    ok(&gs(&app, &["sync"]));
+    let inner = app.join("imports/lib/inner");
+    run_git_pub(&inner, &["switch", "-q", "-c", "elsewhere"]);
+    commit_in(&inner, "p.txt", "theirs");
+    run_git_pub(&inner, &["switch", "-q", "--detach", "origin/main"]);
+    edit(&path, &config);
+    ok(&gs(&g.ws, &["topic", "join", "repos/lib"]));
+    assert!(app.join("imports/lib").is_symlink());
+}
+
+/// A clone made by hand inside the checkout a link would replace goes with its
+/// branches and its stash: work on either keeps it.
+#[test]
+fn edge_054_a_nested_clones_other_branches_are_work() {
+    let g = group("own_link_nested_clone");
+    g.join(&["repos/app"]);
+    let app = g.dir("repos/app");
+    let path = app.join(".gitscale.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let plain = g.env.repos_remote.join("plain.git");
+    edit(
+        &path,
+        &format!(
+            "{}\"imports/lib/inner\" = {{ url = \"{}\" }}\n",
+            config,
+            plain.display()
+        ),
+    );
+    ok(&gs(&app, &["sync"]));
+    let inner = app.join("imports/lib/inner");
+    std::fs::remove_dir_all(&inner).unwrap();
+    run_git_pub(
+        &app,
+        &[
+            "clone",
+            "-q",
+            plain.to_str().unwrap(),
+            inner.to_str().unwrap(),
+        ],
+    );
+    identity(&inner);
+    run_git_pub(&inner, &["switch", "-q", "-c", "mywork"]);
+    let mine = commit_in(&inner, "p.txt", "mine");
+    run_git_pub(&inner, &["switch", "-q", "main"]);
+    edit(&path, &config);
+    let out = gs(&g.ws, &["topic", "join", "repos/lib"]);
+    assert!(out.stderr.contains("inner"), "{}{}", out.stdout, out.stderr);
+    assert_eq!(git(&inner, &["rev-parse", "mywork"]), mine);
+}
+
+/// An own root in a higher major than the release does not hold it either: it
+/// is named as the branch goes.
+#[test]
+fn edge_055_a_higher_major_is_named_too() {
+    let g = group("own_link_higher_major");
+    g.join(&["repos/app", "repos/web", "repos/lib"]);
+    let lib = g.dir("repos/lib");
+    commit_in(&lib, "README.md", "better");
+    run_git_pub(&lib, &["push", "-q", "-u", "origin", "feat"]);
+    run_git_pub(&g.lib, &["update-ref", "refs/heads/main", "feat"]);
+    run_git_pub(&g.lib, &["tag", "v1.1.0", "feat"]);
+    let out = gs(&g.dir("repos/app"), &["upgrade"]);
+    ok(&out);
+    assert!(
+        out.stdout.contains("deleted origin/feat")
+            && out
+                .stdout
+                .contains("without origin/feat, repos/web goes back"),
+        "{}",
+        out.stdout
     );
 }

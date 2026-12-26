@@ -10,7 +10,7 @@ GitScale checks out the repositories a root `.gitscale.toml` declares, and their
 
 The **topic** is the root's current branch. Children that join it go on a branch of the same name, and CI uses same-named branches, so no config changes until a layer is released. On a pinned branch (by default the root's default branch) there is no topic.
 
-A command typed inside a child acts on the whole workspace, and directory arguments are paths from the current directory (`.` inside a child). The exception is a child the root declares `recursive = false`, a root of its own: inside it `sync`, `ls`, `require`, `git upgrade`, `check` and `clean` act on its own dependencies, which `git topic join` places at its pins, while `git topic` and `git scale <git command>` still act on the outer root. Its dependencies are detached and read-only: change one by joining its repository at the outer root.
+A command typed inside a child acts on the whole workspace, and directory arguments are paths from the current directory (`.` inside a child). The exception is a child the root declares `recursive = false`, a root of its own: inside it `sync`, `ls`, `require`, `git upgrade`, `check` and `clean` act on its own dependencies, which `git topic join` places at its pins, while `git topic` and `git scale <git command>` still act on the outer root. Its dependencies are detached and read-only: change one by joining its repository at the outer root, and every joined repository that depends on it uses that checkout, through a link, unless its entry says `override = true`.
 
 Docs: https://github.com/thepartly/gitscale/blob/v{{version}}/docs/ — offline: `gitscale help <command>`.
 
@@ -51,7 +51,7 @@ For output to read, use `git scale ls --format json`, `git topic status --format
 4. Edit, build and test in the workspace. `git scale status` and `git scale diff` show every repository on the topic.
 5. `git scale add -A`, `git scale commit -m "<message>"`, then `git scale push`: dependencies first, the root last, upstreams set on the first push.
 6. Open one merge request per repository, in the order `git topic status` prints, lowest layer first.
-7. When a layer has merged and its pipeline has tagged it: `git upgrade --commit`, then push what it lists. `git topic join --dependants` joins the next layer up when it needs the change too. Repeat 6 and 7 until the root merges, then `git topic finish`.
+7. When a layer has merged and its pipeline has tagged it: `git upgrade --commit`, then push what it lists. When its dependants are `recursive = false` children, run it inside each of them, push each with `git push`, and `git topic leave` the library. `git topic join --dependants` joins the next layer up when it needs the change too. Repeat 6 and 7 until the root merges, then `git topic finish`.
 
 For a second change in parallel in a bare clone with worktrees, `git topic start` adds a worktree for it; its children come from the same stores, with no download.
 

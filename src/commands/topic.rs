@@ -606,8 +606,11 @@ fn join_or_leave(
     let mut failed = 0;
     let mut placed = 0;
     let mut own_roots: Vec<String> = Vec::new();
+    // The repositories that joined or left, which others may link to.
+    let mut moved: Vec<String> = Vec::new();
     for (dir, slot) in targets {
         if let Ok(slot) = &slot {
+            moved.push(crate::urls::normalize(&slot.url));
             if !slot.recursive {
                 own_roots.push(slot.directory.clone());
             }
@@ -647,7 +650,19 @@ fn join_or_leave(
     }
     // Joined to be worked in: an own root gets its dependencies too. The join
     // stands without them.
-    for dir in own_roots {
+    let mut place: Vec<(String, Network)> = own_roots
+        .iter()
+        .map(|dir| (dir.clone(), Network::Scoped))
+        .collect();
+    // Another that depends on what joined or left has a link to make, or to
+    // take away.
+    for slot in resolution.slots.iter().filter(|s| !s.recursive) {
+        let dest = config_root.join(&slot.directory);
+        if !own_roots.contains(&slot.directory) && depends_on(&dest, &moved, ctx.no_cache) {
+            place.push((slot.directory.clone(), Network::OnMiss));
+        }
+    }
+    for (dir, network) in place {
         let dest = config_root.join(&dir);
         // One that left goes back to its pins, when it has any placed.
         if !crate::git::is_checkout(&dest) || !crate::commands::sync::in_use(&dest) {
@@ -656,7 +671,7 @@ fn join_or_leave(
         if let Err(e) = crate::commands::sync::place_own_root(
             &dest,
             &dir,
-            Network::Scoped,
+            network,
             false,
             ctx.verbose,
             ctx.no_cache,
@@ -691,6 +706,30 @@ fn join_or_leave(
         crate::hooks::run_post_sync(&config.hooks, &config_root, ctx.verbose, out)?;
     }
     Ok(())
+}
+
+/// Whether the own root at `dest` is worked in and depends on any of `urls`,
+/// as far as this machine can tell.
+fn depends_on(dest: &Path, urls: &[String], no_cache: bool) -> bool {
+    if dest.is_symlink()
+        || !crate::git::is_checkout(dest)
+        || !crate::commands::sync::in_use(dest)
+        || !crate::config::is_own_root(dest)
+    {
+        return false;
+    }
+    let path = dest.join(CONFIG_FILENAME);
+    let Ok(config) = load_config(&path) else {
+        // It may, and placing it says what is wrong with its config.
+        return path.is_file();
+    };
+    let among = |url: &str| urls.contains(&crate::urls::normalize(url));
+    if config.repos.iter().any(|e| among(&e.repo_url)) {
+        return true;
+    }
+    Sources::new(dest, no_cache)
+        .and_then(|sources| crate::resolve::workspace(&config, dest, false, &sources, None, false))
+        .is_ok_and(|resolution| resolution.slots.iter().any(|s| among(&s.url)))
 }
 
 /// The checkouts `--dependants` joins, never the root. With `dirs`, the

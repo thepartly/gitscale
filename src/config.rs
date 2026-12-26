@@ -526,6 +526,64 @@ pub fn is_own_root(dir: &Path) -> bool {
         .is_some_and(|parent| declares_own_root(&parent, &dir))
 }
 
+/// A checkout beside an own root: one the root above it declares, on a branch.
+#[derive(Debug, Clone)]
+pub struct Beside {
+    /// Normalized.
+    pub url: String,
+    pub branch: String,
+    pub commit: String,
+    pub path: PathBuf,
+    /// Its directory, relative to the root above.
+    pub name: String,
+}
+
+/// The checkouts beside the own root at `config_root` that are on a branch.
+pub fn beside(config_root: &Path) -> Vec<Beside> {
+    let this = config_root
+        .canonicalize()
+        .unwrap_or_else(|_| config_root.to_path_buf());
+    let Some(parent) = repo_top_common_dir(&this)
+        .and_then(|common| child_of(&common))
+        .and_then(|root_common| root_above(&this, &root_common))
+    else {
+        return Vec::new();
+    };
+    let Some(config) = load_config_optional(&parent.join(CONFIG_FILENAME)) else {
+        return Vec::new();
+    };
+    config
+        .repos
+        .iter()
+        .filter_map(|entry| {
+            let path = parent.join(&entry.directory);
+            if path == this || path.is_symlink() || !crate::git::is_checkout(&path) {
+                return None;
+            }
+            Some(Beside {
+                url: crate::urls::normalize(&entry.repo_url),
+                branch: crate::git::current_branch(&path)?,
+                commit: crate::git::resolve_ref(&path, "HEAD")?,
+                name: entry.directory.clone(),
+                path,
+            })
+        })
+        .collect()
+}
+
+/// The other own roots of the root above the own root at `config_root` that are
+/// on `branch`, each with its config as it is on disk.
+pub fn siblings_on(config_root: &Path, branch: &str) -> Vec<(Beside, GitScaleConfig)> {
+    beside(config_root)
+        .into_iter()
+        .filter(|b| b.branch == branch && is_own_root(&b.path))
+        .filter_map(|b| {
+            let config = load_config_optional(&b.path.join(CONFIG_FILENAME))?;
+            Some((b, config))
+        })
+        .collect()
+}
+
 /// The root above `child` whose common dir is `root_common`.
 fn root_above(child: &Path, root_common: &Path) -> Option<PathBuf> {
     child

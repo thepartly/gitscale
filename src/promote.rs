@@ -206,6 +206,22 @@ pub fn below(revision: &str, tag: &str) -> Option<bool> {
         .map(|order| order == std::cmp::Ordering::Less)
 }
 
+/// Whether promotion raises `revision` to `tag`: a later version of its own
+/// major.
+pub fn raises(revision: &str, tag: &str) -> bool {
+    same_major(revision, tag) && below(revision, tag) == Some(true)
+}
+
+/// Whether `revision` is `tag` or a later version of its major.
+pub fn holds(revision: &str, tag: &str) -> bool {
+    same_major(revision, tag) && below(revision, tag) == Some(false)
+}
+
+fn same_major(a: &str, b: &str) -> bool {
+    let major = |v: &str| version::parse(v).map(|v| v.class());
+    major(a) == major(b)
+}
+
 /// Whether the commit `tip` adds anything to `tag`, in the repository at
 /// `repo`.
 #[derive(Debug, Clone, PartialEq, Eq)]

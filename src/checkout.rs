@@ -100,6 +100,69 @@ impl Placer<'_> {
         Ok(placed)
     }
 
+    /// The checkout of `slot` as a link to the one `beside`. A checkout in the
+    /// way goes, unless it holds work and `force` does not say so.
+    pub fn link(&self, slot: &Slot, beside: &crate::config::Beside, force: bool) -> Result<String> {
+        let name = slot.directory.as_str();
+        let root = self
+            .config_root
+            .canonicalize()
+            .unwrap_or_else(|_| self.config_root.to_path_buf());
+        let dest = root.join(name);
+        let parent = dest.parent().unwrap_or(&root);
+        let target = crate::resolve::relative_path(parent, &beside.path);
+        let said = format!("{} → {}", name, beside.name);
+        if dest.is_symlink() {
+            if std::fs::read_link(&dest)? == target {
+                return Ok(said);
+            }
+            if dest.exists() && !crate::ledger::is_link(self.config_root, name) {
+                bail!(
+                    "a link gitscale did not make is in the way of one to {}; remove it, or set \
+                     override = true on this entry",
+                    beside.name
+                );
+            }
+            std::fs::remove_file(&dest)?;
+        } else if crate::prefer::on_disk(self.config_root, name) == Some(Form::Artefact) {
+            crate::artefact::uninstall(self.config_root, name)?;
+        } else if crate::git::is_checkout(&dest) {
+            if let (false, Some(work)) = (force, work_to_lose(self.config_root, name, &[])) {
+                bail!(
+                    "not replaced by a link to {}: {}; commit and push it, or git scale sync --force to \
+                     discard it",
+                    beside.name,
+                    work
+                );
+            }
+            let store = self
+                .sources
+                .stores
+                .as_ref()
+                .map(|stores| stores.repo_path(&crate::ci::remote_url(&slot.url)))
+                .filter(|store| crate::store::is_worktree_of(store, &dest));
+            if store.is_none() && !force {
+                bail!(
+                    "not replaced by a link to {}: it is a clone gitscale did not make; remove \
+                     it, or use git scale sync --force to",
+                    beside.name
+                );
+            }
+            remove_checkout(&dest, store.as_deref())?;
+        }
+        if dest.is_dir() && crate::artefact::is_empty_dir(&dest) {
+            std::fs::remove_dir(&dest)?;
+        }
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+        // Before it is there: an interrupted placement must not leave one that
+        // passes for somebody else's.
+        crate::ledger::record_link(self.config_root, name)?;
+        std::os::unix::fs::symlink(&target, &dest)
+            .with_context(|| format!("cannot link {}", dest.display()))?;
+        Ok(said)
+    }
+
     /// The image of the release — or the build — resolution chose, in place
     /// of any sources.
     fn place_artefact(&self, slot: &Slot, entry: &RepoEntry, commit: &str) -> Result<String> {
@@ -133,28 +196,16 @@ impl Placer<'_> {
     /// left the topic — taken away so the image can go in its place. Refused
     /// while it holds work.
     fn remove_source(&self, entry: &RepoEntry, dest: &Path) -> Result<()> {
-        if let Some(work) = work_to_lose(dest, &[]) {
+        if let Some(work) = work_to_lose(self.config_root, &entry.directory, &[]) {
             bail!(
                 "not replaced by its artefact: {}; commit and push it, or discard it, then pull \
                  again",
                 work
             );
         }
-        crate::git::restore_writable(dest)?;
-        match &self.sources.stores {
-            Some(stores) => {
-                let store = stores.repo_path(&crate::git::remote_url(entry));
-                let dest_str = dest.to_string_lossy().to_string();
-                crate::git::run_git(
-                    &["worktree", "remove", "--force", &dest_str],
-                    Some(&store),
-                    true,
-                )?;
-            }
-            None => std::fs::remove_dir_all(dest)
-                .with_context(|| format!("cannot remove {}", dest.display()))?,
-        }
-        Ok(())
+        let stores = self.sources.stores.as_ref();
+        let store = stores.map(|stores| stores.repo_path(&crate::git::remote_url(entry)));
+        remove_checkout(dest, store.as_deref())
     }
 
     /// A git checkout at `target`.
@@ -535,16 +586,37 @@ pub fn stop_branch(
 /// What deleting the checkout at `dest` would lose, or `None`: its own
 /// changes, other than the `planted` links, or commits, and those of what is
 /// placed in it, which git does not show.
-fn work_to_lose(dest: &Path, planted: &[String]) -> Option<String> {
+fn work_to_lose(config_root: &Path, directory: &str, planted: &[String]) -> Option<String> {
+    let dest = &config_root.join(directory);
     // A status git cannot read says nothing is safe to delete.
     if crate::git::porcelain(dest).is_none() {
         return Some("its git status cannot be read".to_string());
     }
-    crate::git::local_work(dest, planted).or_else(|| {
-        work_inside(dest)
-            .first()
-            .map(|inner| format!("work not pushed in {}", inner))
-    })
+    if let Some(work) = crate::git::local_work(dest, planted) {
+        return Some(work);
+    }
+    // Those the root itself placed inside its directory go with it too.
+    let nested = crate::ledger::git_checkouts(config_root)
+        .into_iter()
+        .filter_map(|dir| {
+            let inside = Path::new(&dir).strip_prefix(directory).ok()?;
+            (!inside.as_os_str().is_empty()).then(|| inside.to_string_lossy().into_owned())
+        })
+        .find(|inside| {
+            let inner = dest.join(inside);
+            crate::git::is_checkout(&inner)
+                && !inner.is_symlink()
+                && if in_store(&inner) {
+                    work_to_lose(dest, inside, &[]).is_some()
+                } else {
+                    crate::git::is_tree_modified(&inner)
+                }
+        });
+    work_inside(dest)
+        .into_iter()
+        .next()
+        .or(nested)
+        .map(|inner| format!("work not pushed in {}", inner))
 }
 
 /// Whether the checkout at `dest` is a worktree of a store, which keeps its
@@ -611,6 +683,19 @@ pub enum Dropped {
     Absent,
 }
 
+/// Delete the checkout at `dest`, a worktree of `store` or a clone. Through
+/// the store, or git refuses to check anything out there again.
+fn remove_checkout(dest: &Path, store: Option<&Path>) -> Result<()> {
+    crate::git::restore_writable(dest)?;
+    let Some(store) = store else {
+        return std::fs::remove_dir_all(dest)
+            .with_context(|| format!("cannot remove {}", dest.display()));
+    };
+    let dest = dest.to_string_lossy();
+    crate::git::run_git(&["worktree", "remove", "--force", &dest], Some(store), true)?;
+    Ok(())
+}
+
 /// Take away the checkout of the lazy repository at `url`, at `directory`,
 /// when that loses nothing: uncommitted changes, other than the `planted`
 /// links, or commits no remote has keep a source checkout. An artefact's
@@ -634,23 +719,11 @@ pub fn drop_lazy(
         crate::ledger::forget(config_root, directory)?;
         return Ok(Dropped::Removed);
     }
-    if let Some(work) = work_to_lose(&dest, planted) {
+    if let Some(work) = work_to_lose(config_root, directory, planted) {
         return Ok(Dropped::Kept(work));
     }
-    crate::git::restore_writable(&dest)?;
-    match stores {
-        Some(stores) => {
-            let store = stores.repo_path(&crate::ci::remote_url(url));
-            let dest_str = dest.to_string_lossy().to_string();
-            crate::git::run_git(
-                &["worktree", "remove", "--force", &dest_str],
-                Some(&store),
-                true,
-            )?;
-        }
-        None => std::fs::remove_dir_all(&dest)
-            .with_context(|| format!("cannot remove {}", dest.display()))?,
-    }
+    let store = stores.map(|stores| stores.repo_path(&crate::ci::remote_url(url)));
+    remove_checkout(&dest, store.as_deref())?;
     crate::ledger::forget(config_root, directory)?;
     Ok(Dropped::Removed)
 }

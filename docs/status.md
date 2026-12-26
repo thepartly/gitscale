@@ -58,7 +58,7 @@ followed by a row for each
 |---|---|
 | *(unnamed)* | Status icon — see [icons and colour](#icons-and-colour) |
 | `REPO` | The directory the entry declares. For an orphan row, the path of the leftover symlink |
-| `PATH` | Where a symlinked entry points; `-` for an ordinary checkout. Only [recursive dependencies](recursive-dependencies.md) deduped into one checkout are symlinks |
+| `PATH` | Where a symlinked entry points; `-` for an ordinary checkout. Only [recursive dependencies](recursive-dependencies.md) deduped into one checkout, and those [a root of its own](recursive-dependencies.md#a-root-of-its-own) takes from beside it, are symlinks |
 | `AS` | How the checkout arrives: `source` or `artefact` — see [artefacts](artefacts.md#choosing-how-a-checkout-arrives). `source → artefact` while the next placement is still to apply a preference |
 | `REF` | The ref currently checked out: the topic branch, or an abbreviated commit when HEAD is detached. For an artefact, the release it was installed from. `—` when there is no checkout. For a symlink row, the ref of the checkout it points at |
 | `EXPECTED` | The revision [resolution](recursive-dependencies.md#how-a-revision-is-chosen) chose — the root's own, a higher one a dependency asked for, or the topic branch. A SHA is abbreviated to 7 characters, as `REF` spells a detached HEAD in most repositories (git may use more digits in a very large one) |
@@ -75,7 +75,7 @@ in this order.
 | `ok` | Clean, and on the expected revision |
 | `missed` | No checkout yet: the directory does not exist, or holds no repository — the next [placement](stores.md#placement) checks it out |
 | `lazy` | A [lazy dependency](dependencies.md#only-when-needed-lazy) left out, as intended: `git scale sync DIR` or `git topic join DIR` brings it in, `git scale prefer --eager DIR` keeps it. One the topic brought in, not checked out yet, is `missed` |
-| `symlink` | Resolved as a symlink to a root-level checkout (a deduped [recursive dependency](recursive-dependencies.md)) |
+| `symlink` | Resolved as a symlink to a root-level checkout (a deduped [recursive dependency](recursive-dependencies.md)), or, in [a root of its own](recursive-dependencies.md#a-root-of-its-own), to the checkout joined beside it |
 | `unlinked` | A dependency inside this repo that should be a symlink is a real clone instead — see [unlinked checkouts](recursive-dependencies.md#unlinked-checkouts). The next [placement](stores.md#placement) relinks it |
 | `unlinked, modified` | …and that clone has uncommitted changes or unpushed commits, so relinking would lose work. `git scale sync --force` overrides |
 | `unlinked, dirty` | …and the repo itself has uncommitted changes |
@@ -342,6 +342,7 @@ How resolution got there is in the same object, as structure only:
 | `source_hash` | What its own pipeline builds — see [`git scale hash`](cli.md#git-scale-hash); `null` with uncommitted changes |
 | `topic` | `null` off the topic; else `branch`, `commit`, `developed` (on a local branch, rather than only the remote's), `pin` (`revision`, `commit`, `by`: what a merge would ship) and `state` (`unchanged`, `no-tag`, `no-release`, `no-image`, `released`, `cannot-tell`, `held`, `unknown`) |
 | `pinned_by` | The repository whose pinned branch holds this slot at its pin, or `null` |
+| `linked` | In [a root of its own](recursive-dependencies.md#a-root-of-its-own): the outer root's checkout this one is a link to, or `null` |
 
 An artefact's object also carries what is installed and what the last
 fetch saw, with the flags those produce:
