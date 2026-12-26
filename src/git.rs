@@ -1124,6 +1124,25 @@ pub fn porcelain(dir: &Path) -> Option<Vec<(bool, String)>> {
     )
 }
 
+/// The symlinks the repository at `dir` tracks, relative to it. `None` when git
+/// cannot read its index.
+pub fn tracked_symlinks(dir: &Path) -> Option<std::collections::HashSet<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    let output = run_git(&["ls-files", "--stage", "-z"], Some(dir), true).ok()?;
+    let links = output
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|entry| entry.starts_with(b"120000 "))
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|b| *b == b'\t')?;
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(
+                &entry[tab + 1..],
+            )))
+        })
+        .collect();
+    Some(links)
+}
+
 /// Whether any commit reachable from HEAD or a local branch is missing from
 /// every remote-tracking ref. Unlike `ahead_behind`, this needs no upstream: a
 /// branch that was never pushed is all unpushed. A git failure counts as yes,
