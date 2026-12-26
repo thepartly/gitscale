@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-763 integration tests (324 normal, 272 edge, 145 error, 22 perf), 39 of them ignored; 175 unit tests.
+764 integration tests (324 normal, 273 edge, 145 error, 22 perf), 39 of them ignored; 175 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [man](#man) | 1 | 0 | 0 | 0 | 1 |
 | [network](#network) | 2 | 0 | 1 | 0 | 3 |
 | [output](#output) | 5 | 0 | 0 | 0 | 5 |
-| [own_root](#own_root) | 15 | 42 | 0 | 0 | 57 |
+| [own_root](#own_root) | 15 | 43 | 0 | 0 | 58 |
 | [placement](#placement) | 6 | 15 | 8 | 1 | 30 |
 | [post_sync](#post_sync) | 4 | 7 | 9 | 0 | 20 |
 | [prefer](#prefer) | 2 | 1 | 1 | 0 | 4 |
@@ -601,6 +601,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | own_root-058 | edge | `edge_058_changes_a_rebase_set_aside_keep_the_checkout` | A rebase that set changes aside shows a clean status: the checkout is kept for being in the middle of one. |
 | own_root-059 | edge | `edge_059_nested_checkouts_nothing_needs_go_together` | Two checkouts nothing needs, one inside the other and both clean, go in one sync. |
 | own_root-060 | edge | `edge_060_a_symlink_a_dependency_tracks_is_its_content` | A dependency of an own root may track symlinks to its own files, which are under the hoist directory there, and a package manager links inside it: they are not gitscale's, so placing it neither fails nor, with `--force`, deletes them. |
+| own_root-061 | edge | `edge_061_a_store_starts_from_the_outer_roots` | The store of a dependency the outer root has too starts from the files that store holds, not from a download, and has none of its local branches. Either outlives the other. |
 
 ### placement
 
