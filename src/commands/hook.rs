@@ -256,11 +256,35 @@ fn worktree_root(start: Option<&Path>) -> Result<PathBuf> {
     Ok(PathBuf::from(root))
 }
 
+/// The path of the running gitscale for a shim to call: the one it was started
+/// by, symlinks kept, when that leads to this binary, and the resolved one
+/// otherwise.
+///
+/// A package manager that keeps each version in a directory of its own (Nix,
+/// Homebrew) moves a symlink on upgrade and later deletes the old directory,
+/// so a shim holding the resolved path would lose its binary.
 fn gitscale_binary() -> Result<PathBuf> {
-    std::env::current_exe()
+    let resolved = std::env::current_exe()
         .context("cannot determine the path of the running gitscale binary")?
         .canonicalize()
-        .context("cannot resolve the gitscale binary path")
+        .context("cannot resolve the gitscale binary path")?;
+    Ok(invoked_path(&resolved).unwrap_or(resolved))
+}
+
+/// The absolute path this process was started by, if it leads to `resolved`:
+/// the caller chooses `argv[0]`, so it is not trusted on its own.
+fn invoked_path(resolved: &Path) -> Option<PathBuf> {
+    let name = PathBuf::from(std::env::args_os().next()?);
+    let leads_here = |path: &PathBuf| path.canonicalize().is_ok_and(|p| p == resolved);
+    if name.components().count() > 1 {
+        return std::path::absolute(name).ok().filter(leads_here);
+    }
+    // A bare name came from PATH. A relative entry means another file in
+    // every other directory, so it is no path to keep.
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(&name))
+        .find(leads_here)
 }
 
 fn is_shim(path: &Path) -> bool {

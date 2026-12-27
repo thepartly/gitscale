@@ -2255,3 +2255,107 @@ fn normal_061_a_global_install_says_which_hooks_no_longer_run() {
     let said = install(&["--hooks", "all"]);
     assert!(!said.contains("no other git hook runs"), "{}", said);
 }
+
+/// A package manager that keeps each version in its own directory upgrades by
+/// moving a symlink and deleting the old version. A hook installed through the
+/// symlink, by its path or from `PATH`, calls the symlink, so it runs the new
+/// version.
+#[cfg(unix)]
+#[test]
+fn normal_063_a_hook_installed_through_a_symlink_survives_an_upgrade() {
+    use std::os::unix::fs::symlink;
+
+    let env = TestEnv::new("hook_upgrade");
+    let repo = repo_with(&env, None);
+    let shim = hooks_dir(&repo).join("post-checkout");
+    let versions = env.playground.join("versions");
+    let bin = env.playground.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("gitscale");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    for by_path in [true, false] {
+        let _ = std::fs::remove_file(&link);
+        let old = versions.join("1");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_gitscale"), old.join("gitscale")).unwrap();
+        symlink(old.join("gitscale"), &link).unwrap();
+
+        // `sh` looks the bare name up in PATH and passes it on as `argv[0]`.
+        let mut cmd = Command::new("sh");
+        isolate(&mut cmd, &isolated_home(&env));
+        let program = if by_path {
+            link.to_str().unwrap()
+        } else {
+            "gitscale"
+        };
+        let out = cmd
+            .args(["-c", "\"$0\" hook install --local", program])
+            .current_dir(&repo)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        std::fs::remove_dir_all(&old).unwrap();
+        let (new, log) = fake_gitscale(&env.playground);
+        let _ = std::fs::remove_file(&log);
+        std::fs::remove_file(&link).unwrap();
+        symlink(&new, &link).unwrap();
+
+        let (code, output) = run_hook(&shim, &repo, None);
+        assert_eq!(code, 0, "{}", output);
+        assert_eq!(calls(&log).len(), 1, "by_path={}: {}", by_path, output);
+    }
+}
+
+/// The caller of a program chooses its `argv[0]`. One that does not lead to
+/// the running gitscale is not what the hook calls: it gets the binary's own
+/// path.
+#[cfg(unix)]
+#[test]
+fn edge_064_an_argv0_naming_another_program_is_not_installed() {
+    use std::os::unix::process::CommandExt;
+
+    let env = TestEnv::new("hook_argv0");
+    let repo = repo_with(&env, None);
+    let (other, _) = fake_gitscale(&env.playground);
+    let real = std::path::Path::new(env!("CARGO_BIN_EXE_gitscale"))
+        .canonicalize()
+        .unwrap();
+
+    for argv0 in [other.to_str().unwrap(), "fake-gitscale", ""] {
+        let mut cmd = Command::new(&real);
+        isolate(&mut cmd, &isolated_home(&env));
+        let out = cmd
+            .arg0(argv0)
+            .args(["hook", "install", "--local"])
+            .current_dir(&repo)
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    env.playground.display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let shim = std::fs::read_to_string(hooks_dir(&repo).join("post-checkout")).unwrap();
+        assert!(
+            shim.contains(&format!("GITSCALE_BIN='{}'", real.display())),
+            "argv0={:?}:\n{}",
+            argv0,
+            shim
+        );
+    }
+}

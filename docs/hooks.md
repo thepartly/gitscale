@@ -119,6 +119,11 @@ Install refuses to replace an existing `core.hooksPath` it did not set, or to
 overwrite an already-displaced hook, without `--force` — doing either silently
 would disable somebody's hooks.
 
+The hook calls the `gitscale` that installed it, by the path you ran it by. When
+that is a symlink a package manager moves on upgrade, the hook follows it, and
+an upgrade needs no reinstall. Run by a path that holds the version, install
+again after an upgrade.
+
 ### Which hooks, and what they cover
 
 Every install writes `post-checkout` and `post-merge`, which place the
