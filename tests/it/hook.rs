@@ -2070,6 +2070,17 @@ fn edge_065_a_checkout_succeeds_in_a_repository_using_lfs_without_git_lfs() {
             output
         );
     }
+
+    // And as git runs it: `git checkout` itself exits 0.
+    let out = std::process::Command::new("git")
+        .args(["checkout", "-q", "-B", "topic"])
+        .current_dir(&repo)
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}", stderr);
+    assert!(stderr.contains("git-lfs is not installed"), "{}", stderr);
 }
 
 /// A `.git/lfs` holding no objects, as any git-lfs command leaves behind,
