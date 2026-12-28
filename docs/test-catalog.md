@@ -2,7 +2,7 @@
 
 Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Regenerate with `GITSCALE_UPDATE_CATALOG=1 cargo test --test it catalog::`. The naming rules are in [testing.md](testing.md).
 
-766 integration tests (325 normal, 274 edge, 145 error, 22 perf), 39 of them ignored; 175 unit tests.
+767 integration tests (325 normal, 275 edge, 145 error, 22 perf), 39 of them ignored; 175 unit tests.
 
 | Feature | normal | edge | error | perf | total |
 |---|---:|---:|---:|---:|---:|
@@ -18,7 +18,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | [exclude](#exclude) | 2 | 1 | 0 | 0 | 3 |
 | [forward](#forward) | 22 | 1 | 3 | 1 | 27 |
 | [hash](#hash) | 5 | 2 | 1 | 0 | 8 |
-| [hook](#hook) | 27 | 27 | 11 | 1 | 66 |
+| [hook](#hook) | 27 | 28 | 11 | 1 | 67 |
 | [lazy](#lazy) | 13 | 13 | 0 | 4 | 30 |
 | [links](#links) | 10 | 14 | 0 | 0 | 24 |
 | [ls](#ls) | 22 | 9 | 3 | 1 | 35 |
@@ -413,6 +413,7 @@ Generated from the sources by `tests/it/catalog.rs` — do not edit by hand. Reg
 | hook-062 | edge | `edge_062_an_lfs_directory_without_objects_does_not_need_git_lfs` | A `.git/lfs` holding no objects, as any git-lfs command leaves behind, does not make a repository an LFS one: on a machine without git-lfs, `post-checkout` still succeeds rather than failing every checkout. |
 | hook-063 | normal | `normal_063_a_hook_installed_through_a_symlink_survives_an_upgrade` | A package manager that keeps each version in its own directory upgrades by moving a symlink and deleting the old version. A hook installed through the symlink, by its path or from `PATH`, calls the symlink, so it runs the new version. |
 | hook-064 | edge | `edge_064_an_argv0_naming_another_program_is_not_installed` | The caller of a program chooses its `argv[0]`. One that does not lead to the running gitscale is not what the hook calls: it gets the binary's own path. |
+| hook-065 | edge | `edge_065_a_checkout_succeeds_in_a_repository_using_lfs_without_git_lfs` | A repository that uses Git LFS, on a machine without git-lfs: nothing is lost by a checkout, commit or merge, so those hooks say git-lfs is missing and succeed. git exits with the status of `post-checkout`, so failing it would report a checkout that succeeded as failed. |
 
 ### lazy
 

@@ -307,7 +307,10 @@ git lfs install --skip-repo
 
 Plain `git lfs install` sets up the same filters, then fails on the hooks it
 cannot write. If the repository uses Git LFS and git-lfs is not installed,
-the hook fails with exit status 2 and says so, as git-lfs's own hook does.
+every one of the four says so. `pre-push` then fails with exit status 2, as
+git-lfs's own hook does, since the push would leave the large files behind. The
+`post-` hooks only make lockable files read-only, so they carry on, and a
+checkout still succeeds.
 
 ### Committed hooks: .githooks/
 

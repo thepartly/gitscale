@@ -1179,6 +1179,11 @@ fn dispatch(
     // 2. git-lfs. A repository uses it once git-lfs has stored an object in
     // it, or a hook git-lfs installed there says so. A bare `lfs/` is not
     // enough: any git-lfs command leaves `lfs/tmp` behind.
+    //
+    // Without git-lfs, only `pre-push` fails: the push would leave the large
+    // files behind. The `post-` hooks only set write bits on lockable files,
+    // and git exits with `post-checkout`'s status, so failing there would
+    // report a checkout that succeeded as failed.
     if LFS_HOOKS.contains(&hook) && (lfs_hook || site.common.join("lfs/objects").is_dir()) {
         let code = if lfs_binary().is_some() {
             let mut cmd = Command::new("git");
@@ -1191,7 +1196,11 @@ fn dispatch(
                  it, or, if the repository no longer uses Git LFS, delete {}.",
                 site.common.join("lfs").display()
             )?;
-            2
+            if can_abort(hook) {
+                2
+            } else {
+                0
+            }
         };
         settle(hook, code, &mut failed)?;
     }
