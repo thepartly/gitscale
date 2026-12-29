@@ -2028,6 +2028,61 @@ fn edge_056_a_repository_using_lfs_without_git_lfs_cannot_push() {
     );
 }
 
+/// A repository that uses Git LFS, on a machine without git-lfs: nothing is
+/// lost by a checkout, commit or merge, so those hooks say git-lfs is missing
+/// and succeed. git exits with the status of `post-checkout`, so failing it
+/// would report a checkout that succeeded as failed.
+#[test]
+fn edge_065_a_checkout_succeeds_in_a_repository_using_lfs_without_git_lfs() {
+    let env = TestEnv::new("hook_lfs_missing_post");
+    let repo = repo_with(&env, None);
+    std::fs::create_dir_all(repo.join(".git/lfs/objects")).unwrap();
+    let dir = install_local(&repo, &["--hooks", "lfs"]);
+    // A PATH holding git and sh, and nothing else.
+    let bin = env.repos_remote.join("bare-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for tool in ["git", "sh"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|d| d.join(tool))
+            .find(|p| p.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+    }
+
+    let zero = "0000000000000000000000000000000000000000";
+    for (hook, args) in [
+        ("post-checkout", &[zero, "HEAD", "1"][..]),
+        ("post-commit", &[]),
+        ("post-merge", &["0"]),
+    ] {
+        let (code, output) = run_hook_with(
+            &dir.join(hook),
+            &repo,
+            args,
+            &[("PATH", bin.as_os_str())],
+            b"",
+        );
+        assert_eq!(code, 0, "{}: {}", hook, output);
+        assert!(
+            output.contains("this repository uses Git LFS, but git-lfs is not installed"),
+            "{}: {}",
+            hook,
+            output
+        );
+    }
+
+    // And as git runs it: `git checkout` itself exits 0.
+    let out = std::process::Command::new("git")
+        .args(["checkout", "-q", "-B", "topic"])
+        .current_dir(&repo)
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}", stderr);
+    assert!(stderr.contains("git-lfs is not installed"), "{}", stderr);
+}
+
 /// A `.git/lfs` holding no objects, as any git-lfs command leaves behind,
 /// does not make a repository an LFS one: on a machine without git-lfs,
 /// `post-checkout` still succeeds rather than failing every checkout.
